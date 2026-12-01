@@ -571,6 +571,14 @@ static unsigned *multiplication_table_for_frequency(unsigned frequency)
         GBRemoteControl *remoteControl = _remoteControl;
         [remoteControl runLoopStarted:&_gb];
         while (_running) {
+            if ([remoteControl waitIfPaused:&_gb]) {
+                // Remote-paused at a frame boundary; main-thread atomic blocks still run
+                if (unlikely(_pendingAtomicBlock)) {
+                    _pendingAtomicBlock();
+                    _pendingAtomicBlock = nil;
+                }
+                continue;
+            }
             if (_rewind) {
                 _rewind = false;
                 GB_rewind_pop(&_gb);

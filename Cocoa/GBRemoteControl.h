@@ -20,6 +20,10 @@
 - (void)runLoopStarted:(GB_gameboy_t *)gb;
 - (void)frameBoundary:(GB_gameboy_t *)gb;
 - (void)runLoopStopped;
+/* Call before each GB_run. While remote-paused with no frames left to step, waits up
+   to 10ms for a command, drains the queue, and returns true; the caller then services
+   its atomic block and re-checks _running instead of running (D8). Lock-free otherwise. */
+- (bool)waitIfPaused:(GB_gameboy_t *)gb;
 /* Emulation thread only, from the vblank callback, for every vblank type (D5). */
 - (void)vblank;
 @end

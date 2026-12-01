@@ -362,3 +362,44 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
   - holding turbo (space) raised `FRAME`'s per-second count well above
     60;
   - after `BYE`, local input worked again and " (remote)" left the title.
+- 2026-12-01: **Step 3 landed** (remote pause and step, the debugger-stop
+  rule).
+  - `-[GBRemoteControl waitIfPaused:]` runs before every `GB_run`. It's a
+    lock-free atomic check (`_holdLoop`, which mirrors "paused and no
+    `STEP` frames left"), because `GB_run` runs once per instruction.
+    While paused, it does a 10 ms timed wait on the queue's
+    `NSCondition`, drains the queue (applying the mask), and the loop
+    services `_pendingAtomicBlock` and re-checks `_running` (D8).
+  - `STEP n` shares `WAIT`'s countdown and blocks the queue the same way.
+    After it, the loop holds again.
+  - The socket thread treats `GB_debugger_is_stopped` as not running. It
+    fails a pending `WAIT`/`STEP` and answers the queue (D10). `FRAME`
+    reports `stopped` whenever the socket thread answers.
+  - Linked documents need no extra code: linking stops the document and
+    restarts it in `-run`'s two-core branch, which never marks the loop
+    live, and a slave's own `-run` never runs.
+  - Validation: a stdlib client against `joyprobe.gb`, which now also
+    latches the joypad at LY 100 into `C010`/`C011`. All pass:
+    - `PAUSE` holds `FRAME` and the game's own counter (`C002`) still
+      for 3 s;
+    - `WAIT` while paused gives `ERR paused`;
+    - `STEP 10` and `STEP 60` advance `FRAME` and `C002` by exactly 10
+      and 60;
+    - `KEYS 10; STEP 1` shows A in the first stepped frame at the late
+      latch, and `KEYS 0; STEP 1` shows it released in the next;
+    - `STEP` while running gives `ERR not paused`;
+    - `RESUME` runs freely;
+    - an abrupt disconnect while paused resumes the game.
+
+    The Step 2 checks still pass.
+  - **Finding, an open decision:** the early latch, read a few dozen
+    cycles after vblank, sees the *previous* mask on the first stepped
+    frame. That isn't mask timing. It's the core's switch-bounce
+    emulation (`Core/joypad.c`, `should_bounce` / `get_input`): a changed
+    key flickers for about 0xFFF cycles, and Cocoa leaves bounce emulation
+    on. Games that read the joypad in their vblank handler, Metroid II
+    included, read inside that window. So the agent's first frame of a
+    press or release can be lost or flicker. **Option:** turn bounce
+    emulation off (`GB_set_emulate_joypad_bouncing`) while a client holds
+    the keypad, and back on when it leaves. That changes what the
+    protocol promises (D7) and needs the operator's call, and RoS-Map's.

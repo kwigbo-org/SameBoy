@@ -23,6 +23,7 @@ static __weak GBRemoteControl *portHolder;
     dispatch_semaphore_t _threadExited;
     atomic_bool _closing;
     atomic_bool _connected; // Mirrors _clientFD >= 0, readable from any thread without the lock
+    atomic_bool _holdLoop; // Mirrors _remotePaused && !_waiting, checked before every GB_run
 
     int _listenFD;
     int _clientFD;
@@ -42,8 +43,9 @@ static __weak GBRemoteControl *portHolder;
     uint8_t _keyMask;
     bool _releaseKeys; // A client disconnected; the emulation thread still has to clear the keypad
     bool _remotePaused;
-    bool _waiting; // A WAIT is pending; the queue is blocked behind it (D4)
+    bool _waiting; // A WAIT or STEP is pending; the queue is blocked behind it (D4)
     unsigned _waitRemaining;
+    GB_gameboy_t *_gb; // Set while the loop is live, so the socket thread can see a debugger stop (D10)
 }
 
 + (instancetype)remoteControlIfEnabled
@@ -144,6 +146,7 @@ static __weak GBRemoteControl *portHolder;
 {
     [_lock lock];
     _loopLive = true;
+    _gb = gb;
     _frameEnded = false;
     // D7: anything queued while stopped, KEYS included, takes effect before the first frame
     [self executeQueueLocked:gb];
@@ -157,25 +160,51 @@ static __weak GBRemoteControl *portHolder;
     [_lock lock];
     _frames++;
     if (_waiting && !--_waitRemaining) {
+        // A WAIT or STEP completed; after a STEP the loop holds again (D8)
         _waiting = false;
+        [self updateHoldLocked];
         [self appendReplyLocked:[self frameReplyLocked]];
-        [self wake]; // Even if nothing else is queued behind the WAIT
+        [self wake]; // Even if nothing else is queued behind it
     }
     [self executeQueueLocked:gb];
     [_lock unlock];
+}
+
+- (bool)waitIfPaused:(GB_gameboy_t *)gb
+{
+    if (!_holdLoop) return false;
+    [_lock lock];
+    if (_remotePaused && !_waiting) {
+        [_lock waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    // Paused at a frame boundary, so commands (READs, KEYS, STEP, RESUME) run here (D7, D8)
+    [self executeQueueLocked:gb];
+    [_lock unlock];
+    return true;
 }
 
 - (void)runLoopStopped
 {
     [_lock lock];
     _loopLive = false;
-    if (_waiting) {
-        // D10: a pending WAIT can't complete while emulation isn't running
-        _waiting = false;
-        [self appendReplyLocked:@"ERR not running"];
-    }
+    _gb = NULL;
+    [self failPendingWaitLocked];
     [_lock unlock];
     [self wake]; // The socket thread owns the queue from here on
+}
+
+/* D10: a pending WAIT or STEP can't complete while emulation isn't running. */
+- (void)failPendingWaitLocked
+{
+    if (!_waiting) return;
+    _waiting = false;
+    [self updateHoldLocked];
+    [self appendReplyLocked:@"ERR not running"];
+}
+
+- (void)updateHoldLocked
+{
+    _holdLoop = _remotePaused && !_waiting;
 }
 
 #pragma mark - Socket thread
@@ -269,6 +298,7 @@ static __weak GBRemoteControl *portHolder;
     _releaseKeys = true;
     _remotePaused = false;
     _waiting = false;
+    [self updateHoldLocked];
     [_lock signal];
     [_lock unlock];
     _input.length = 0;
@@ -349,11 +379,13 @@ static __weak GBRemoteControl *portHolder;
 }
 
 /* D10: while the run loop isn't live, the socket thread answers everything queued,
-   in order. Frame-dependent commands reply ERR not running. */
+   in order. Frame-dependent commands reply ERR not running. A debugger stop counts as
+   not running: the emulation thread is then blocked inside GB_run and can't drain. */
 - (void)answerIfLoopNotLive
 {
     [_lock lock];
-    if (!_loopLive) {
+    if (!_loopLive || (_gb && GB_debugger_is_stopped(_gb))) {
+        [self failPendingWaitLocked];
         [self executeQueueLocked:NULL];
     }
     [_lock unlock];
@@ -470,7 +502,8 @@ static NSString *hex_reply(const uint8_t *bytes, unsigned length)
         return [NSString stringWithFormat:@"OK sameboy-remote %u", PROTOCOL_VERSION];
     }
     if ([command isEqualToString:@"FRAME"] && argc == 0) {
-        const char *state = !_loopLive? "stopped" : _remotePaused? "paused" : "running";
+        // D11: gb is NULL exactly when the socket thread answers, i.e. when not running (D10)
+        const char *state = !gb? "stopped" : _remotePaused? "paused" : "running";
         return [NSString stringWithFormat:@"OK %llu %s", _frames, state];
     }
     if ([command isEqualToString:@"KEYS"]) {
@@ -480,17 +513,21 @@ static NSString *hex_reply(const uint8_t *bytes, unsigned length)
         return @"OK";
     }
     if ([command isEqualToString:@"PAUSE"] && argc == 0) {
+        // D8: the loop holds before its next GB_run, i.e. at this frame boundary
         _remotePaused = true;
+        [self updateHoldLocked];
         return [self frameReplyLocked];
     }
     if ([command isEqualToString:@"RESUME"] && argc == 0) {
         _remotePaused = false;
+        [self updateHoldLocked];
         [_lock signal];
         return [self frameReplyLocked];
     }
     if ([command isEqualToString:@"BYE"] && argc == 0) {
         _keyMask = 0;
         _remotePaused = false;
+        [self updateHoldLocked];
         _closeAfterFlush = true;
         [_lock signal];
         return @"OK";
@@ -504,9 +541,11 @@ static NSString *hex_reply(const uint8_t *bytes, unsigned length)
         bool isWait = [command isEqualToString:@"WAIT"];
         if (isWait && _remotePaused) return @"ERR paused";
         if (!isWait && !_remotePaused) return @"ERR not paused";
-        if (!isWait) return @"ERR not running"; // STEP lands in step 3, with the pause
+        /* WAIT counts n frames while running; STEP lets exactly n frames run from a
+           pause, then holds again (D8). Either blocks the queue until it replies (D4). */
         _waiting = true;
         _waitRemaining = n;
+        [self updateHoldLocked];
         return nil;
     }
     if ([command isEqualToString:@"READ"]) {
