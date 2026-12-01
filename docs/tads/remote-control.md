@@ -433,3 +433,12 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
 
   **Still owed:** the debugger-break and link-cable `stopped` checks
   (Step 3 checks 5 and 6).
+- 2026-12-01: **Step 3 complete.** The operator ran the two remaining
+  checks by hand with `remote_hold.py` connected:
+  - **Debugger:** Break Debugger turned `FRAME` from `running` to
+    `stopped`, and `continue` brought it back to `running`.
+  - **Link cable:** connecting the holder to a second open game showed
+    `stopped`, and Connect → None brought back `running`.
+
+  All of Steps 1–3's checks, automated and by hand, now pass. Step 4,
+  RoS-Map's consumer check, is next.
