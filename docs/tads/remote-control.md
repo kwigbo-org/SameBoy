@@ -403,3 +403,8 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
     emulation off (`GB_set_emulate_joypad_bouncing`) while a client holds
     the keypad, and back on when it leaves. That changes what the
     protocol promises (D7) and needs the operator's call, and RoS-Map's.
+- 2026-12-01: panel on the Step 3 code: CLEAN by majority (3 of 4).
+  Codex's dissent was valid and is fixed: while connected, the remote now
+  also turns faux-analog input off for SGB players 1–3, not just player 0,
+  before holding their keys released. Rebuilt; the Step 3 and Step 2
+  checks pass.

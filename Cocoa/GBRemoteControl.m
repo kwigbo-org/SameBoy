@@ -429,6 +429,7 @@ static __weak GBRemoteControl *portHolder;
         /* GBView ignores local input for every player while connected, so players 1-3
            (SGB multiplayer) are held released rather than left with stale keys. */
         for (unsigned player = 1; player < GB_get_player_count(gb); player++) {
+            GB_set_use_faux_analog_inputs(gb, player, false);
             GB_set_key_mask_for_player(gb, 0, player);
         }
     }
