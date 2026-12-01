@@ -69,7 +69,7 @@ hex without `0x`. Lengths (`len`), frame counts and `n` are decimal. So
 | `FRAME` | `OK <frames> running\|paused\|stopped` | Frames since the document opened (every vblank, D5), and the run state (D11). |
 | `KEYS <mask>` | `OK` | Hold this mask for every frame from the next one on, including the first frame of a `STEP` (D7). Bit i = `GB_key_t` i: 0 Right, 1 Left, 2 Up, 3 Down, 4 A, 5 B, 6 Select, 7 Start. `KEYS 0` releases all. |
 | `WAIT <n>` | `OK <frames>` | Reply after n more frames have run (n ≥ 1). It blocks later commands until it replies (D4). Not while remote-paused: `ERR paused` (use `STEP`). |
-| `READ <addr> <len>` | `OK <hex bytes>` | `GB_safe_read_memory` for addr…addr+len−1, all at the same frame boundary. 1 ≤ len ≤ 4096, no wrap past `FFFF`. |
+| `READ <addr> <len>` | `OK <hex bytes>` | `GB_safe_read_memory` for addr…addr+len−1, all at the same frame boundary. 1 ≤ len ≤ 4096, no wrap past `FFFF`. Separate `READ`s while running may come from different frames; for a consistent snapshot across reads, `PAUSE` first (D8). |
 | `READ_DIRECT <region> <offset> <len>` | `OK <hex bytes>` | `cart_ram`, `wram`, `vram`, `hram` or `oam` (D6); offset and length bounded by the region's size; 1 ≤ len ≤ 4096. |
 | `PAUSE` | `OK <frames>` | Remote pause from the next frame boundary (D8). When emulation is stopped it replies at once, and the pause holds when emulation restarts. |
 | `STEP <n>` | `OK <frames>` | While remote-paused: run n frames, then pause again. Otherwise `ERR not paused`. |
@@ -145,13 +145,12 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
 
 ## Client review status
 
-- [ ] RoS-Map (game server lane): the protocol is its interface contract.
-  Revision 3 changes the protocol a little. Please confirm these:
-  - `HELLO` is required first (D3);
-  - strict ordering, with `WAIT` blocking (D4);
-  - a mask is in effect from the next frame, including a `STEP`'s first
-    (D7);
-  - a linked document reports `stopped` (D10, D11).
+- [x] RoS-Map (game server lane): the protocol is its interface contract.
+  STATUS:CLEAN at `732fcf9` (consumer review on PR #14, 2026-12-01). It
+  confirmed the four revision-3 changes: `HELLO` first (D3), strict
+  ordering with `WAIT` blocking (D4), a mask in effect from the next frame
+  including a `STEP`'s first (D7), and a linked document reporting
+  `stopped` (D10, D11).
 - [x] SameBoy lane: implementation-side sign-off. B1, S1 and S2 are
   addressed in revision 2; R1, R2 and C1–C4 are folded into revision 3.
 
@@ -208,3 +207,9 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
 - 2026-12-01: panel round 3: CLEAN by majority (3 of 4). The one LOW
   finding (a fourth tilt-sensor call site at `GBView.m:894`, outside the
   cited range) is fixed. The cited range is now 660–894.
+- 2026-12-01: RoS-Map consumer review on PR #14: STATUS:CLEAN at
+  `732fcf9`. It confirmed all four revision-3 protocol changes and asked
+  for no changes. Its note 1, a sentence on read consistency, was added to
+  the `READ` row. RoS-Map runs Step 4 once Steps 1–3 land. TAD gates: the
+  panel CLEAN (round 3) and the consumer CLEAN; the operator's go is
+  pending.
