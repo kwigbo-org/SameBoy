@@ -6,6 +6,7 @@
 #import <fcntl.h>
 #import <unistd.h>
 #import <errno.h>
+#import <stdatomic.h>
 
 #define PROTOCOL_VERSION 1
 #define POLL_INTERVAL_MS 100 // D10: how often the socket thread checks for a stopped loop
@@ -20,7 +21,7 @@ static __weak GBRemoteControl *portHolder;
 {
     NSThread *_thread;
     dispatch_semaphore_t _threadExited;
-    volatile bool _closing;
+    atomic_bool _closing;
 
     int _listenFD;
     int _clientFD;
@@ -178,6 +179,7 @@ static __weak GBRemoteControl *portHolder;
     if (fd < 0) return;
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    fcntl(fd, F_SETFL, O_NONBLOCK); // The socket thread must never block on a client
 
     if (_clientFD >= 0) {
         // D3: one client at a time
@@ -187,7 +189,6 @@ static __weak GBRemoteControl *portHolder;
         return;
     }
 
-    fcntl(fd, F_SETFL, O_NONBLOCK);
     [_lock lock];
     _clientFD = fd;
     _closeAfterFlush = false;
@@ -416,6 +417,9 @@ static bool parse_decimal(NSString *string, unsigned min, unsigned max, unsigned
             !parse_decimal(words[3], 1, MAX_READ_LENGTH, &length)) {
             return @"ERR bad argument";
         }
+        /* Only the syntax is checked here. The region's real size comes from
+           GB_get_direct_access, so offset + length must be bounded against it at
+           execution time (step 2), before any byte is read. */
         return @"ERR not running"; // Memory access lands in step 2
     }
 

@@ -249,3 +249,12 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
     prompt. The operator will check it by hand. "No button pressed" for
     the HTTP case can only be observed once Step 2 wires the keys. Step
     2's check 3 covers it.
+- 2026-12-01: panel round 1 on the Step 1 code: 1 of 4 CLEAN. Fixed:
+  - `_closing` is now a C11 `atomic_bool`, not a `volatile bool`;
+  - the rejected socket is made non-blocking before `ERR busy` is written,
+    so the socket thread never blocks on a client;
+  - `READ_DIRECT` is commented to say only the syntax is checked so far,
+    and Step 2 must bound `offset + length` against
+    `GB_get_direct_access`'s size before reading.
+
+  Rebuilt; the Step 1 checks pass again.
