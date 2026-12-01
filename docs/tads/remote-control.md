@@ -1,0 +1,196 @@
+# TAD — a remote-control port for the SameBoy app (Cocoa)
+
+**Status:** revision 3, proposed for review. It is revision 2 by the RoS-Map
+lane, with the SameBoy lane's round-2 review (R1, R2, C1–C4) folded in
+(see the Progress log).
+**Requested by:** RoS-Map lane (`kwigbo-org/RoS-Map`), for its game server:
+an agent plays Metroid II with the buttons alone while the operator watches
+it in the SameBoy app.
+**Implementation host:** the operator's Mac only (`make cocoa`). See
+[`../../CLAUDE.md`](../../CLAUDE.md) for the two-host split.
+**Placement:** `docs/tads/remote-control.md`, the first file in
+`docs/tads/`. The code lives in `Cocoa/`, but the protocol is meant to be
+frontend-neutral (SDL or kwigboy could serve it later).
+**Drafted by:** the RoS-Map agent (revisions 1–2) and the SameBoy lane
+(revision 3), 2026-12-01.
+**Line references** are to `develop` at `2764e24` (upstream 1.0.5).
+
+## Problem
+
+RoS-Map is building a game server that lets an agent play a game from
+outside the emulator. The agent decides from the game's memory (never the
+screen) and acts only by pressing buttons. Today the server can drive only
+a headless core in its own process (`libsameboy` over ctypes), so the
+operator can't watch the game in a real emulator window.
+
+The operator wants to watch it play in the SameBoy app, and later on
+kwigboy. The app needs a small, local, opt-in port through which another
+process can:
+
+- read memory;
+- hold buttons;
+- count frames;
+- pause and single-step.
+
+That's all it needs. The port carries no writes, no save states and no
+cheats: the agent must play the game honestly, and the port must make
+anything else impossible rather than merely discouraged.
+
+## Decisions
+
+| # | Decision | Rationale |
+|---|---|---|
+| D1 | **The protocol has no command that changes the game's state, except buttons.** No memory write, no save or load state, no cheats, no rewind, no reset. The operator's own menu actions (reset, save state and so on) are untouched. | This is the consumer's rule ("buttons only, no cheats, no position writes, no save states"). Leaving the commands out makes the rule hold by construction. Anything that needs cheats stays on RoS-Map's headless core. The operator's actions are the operator's, not the agent's. |
+| D2 | **Off by default; turned on by the user default `GBRemoteControlPort` (integer, 0 or absent = off):** `defaults write com.github.liji32.sameboy GBRemoteControlPort -int 8765`. No preferences UI in v1. | It changes nothing for anyone who doesn't opt in. A user default survives launches via Finder or `open`. The fork shares the bundle id with upstream, which is harmless, because upstream builds ignore the key. |
+| D3 | **Listen on 127.0.0.1 only, TCP, one client at a time. The first line must be `HELLO`.** A second connection gets `ERR busy` and is closed. If a connection's first line is anything other than `HELLO`, it is closed with no reply and nothing executed. (Revised for C3.) | It's local tooling. Loopback only keeps it off the network, and one client avoids two controllers fighting over the keypad. Requiring `HELLO` first defeats cross-protocol requests from other local software, such as a web page's `fetch("http://127.0.0.1:8765")`, whose body would otherwise be parsed line by line. The request fails at `POST / HTTP/1.1`. |
+| D4 | **The protocol is line-based ASCII text: one command per line, one reply line per command, starting `OK` or `ERR`. Commands execute and are answered strictly in arrival order.** A command doesn't start until the one before it has replied, so a pending `WAIT` holds up everything behind it, `PAUSE` included. (Revised for C2.) | It's trivial to drive from Python's standard library or `nc`, and easy to read in a log. Clients may pipeline commands. Strict ordering makes a pipelined session mean the same as a lock-step one. A client that wants to stop early uses `STEP` instead of `WAIT`. |
+| D5 | **Game access happens in the `-run` loop, at the frame boundary, on the emulation thread.** The vblank callback only counts the frame and sets a "frame ended" flag. It counts every type: normal, `REPEAT`, `SKIPPED_FRAME` and `LCD_OFF`, each once per frame per `Core/display.c`. The frame hook goes before `vblankWithType:`'s early return on `SKIPPED_FRAME` (`Document.m:373`). After each `GB_run` call, the loop checks the flag and, if set, drains the remote command queue. The socket thread parses lines and queues them, and answers only under D10's rule. | `GB_run` returns right after the step that raised vblank, so the loop sees the exact frame boundary without blocking inside the callback. `_pendingAtomicBlock` keeps being serviced as before, so main-thread `performAtomicBlock:` callers (`Document.m:1951`) never wait on the remote. |
+| D6 | **`READ` uses `GB_safe_read_memory`** (the CPU's view, no side effects). **`READ_DIRECT` uses `GB_get_direct_access`** with this mapping: `cart_ram` → `GB_DIRECT_ACCESS_CART_RAM`, `wram` → `GB_DIRECT_ACCESS_RAM` (all banks; 8 KiB on DMG, 32 KiB on CGB), `vram` → `GB_DIRECT_ACCESS_VRAM`, `hram` → `GB_DIRECT_ACCESS_HRAM`, `oam` → `GB_DIRECT_ACCESS_OAM`. There is no `io` region: registers are read with `READ FFxx`. | A plain `GB_read_memory` can trigger I/O side effects. Some `GB_DIRECT_ACCESS_IO` registers don't read correctly raw (`Core/gb.h`). The consumer needs the cartridge's battery RAM (the game's save) regardless of the current bank, to build kwigboy's copy of the game's memory. |
+| D7 | **While a client is connected, the remote mask is the only writer of key state. A mask set at a boundary is in effect for the next frame, including the first frame of a `STEP` and the first frame after emulation restarts.** (Revised for R1.) The emulation thread calls `GB_set_key_mask(gb, mask)` every time it drains the queue, in both the paused and the running branch, and once before the first `GB_run` after `-run` starts. `GB_key_mask_t` is `1 << GB_key_t`, the same layout as `KEYS`, and since upstream `db6dc6c` the setter only stores the state and sets a flag, so repeated calls are cheap. While connected, GBView's game-input paths do nothing: keyboard key down and up, controller input, and rapid-fire A/B in `-flip` (all the `GB_set_key_state_for_player` call sites in `GBView.m`, lines 371–818). App hotkeys that aren't Game Boy buttons keep working. On disconnect, `GB_set_key_mask(gb, 0)` clears the mask and local input works again. | The agent needs exact control of how many frames a button is held. Mixing local and remote input, even for part of a frame, would make its timing unreproducible. Applying the mask only after a frame ended would hold a stepped button one frame short. The operator takes back control by closing the client. The title shows why the keyboard is ignored (D12). |
+| D8 | **Remote pause lives in the `-run` loop, not in the callback.** Before each `GB_run`, if the remote has paused and has no frames left to step, the loop waits on a condition variable with a short timeout (10 ms). The socket thread signals it when a command arrives. On each wake the loop services `_pendingAtomicBlock`, drains the command queue (applying the mask, D7) and checks `_running`. `STEP n` lets exactly n frames run, counted by the frame-ended flag, then waits again. The remote-pause flag belongs to the remote object, not to `_running`. So a remote `PAUSE` survives an operator pause or resume, a screenshot, a reset and any other `-stop`/`-start`. When emulation restarts, the loop checks the flag before its first `GB_run`, so no frame runs. Audio simply underruns (silence) while paused. | It's frame-exact, the main thread is never blocked (the battery-save timer, reset, state saves and closing all keep working), and `-stop` needs no special wakeup, because the timed wait sees `_running` go false. Resuming after a long pause doesn't race to catch up: `GB_timing_sync` resyncs when it's far behind (`Core/timing.c:83-96`). |
+| D9 | **The listener lives with the document, not with emulation.** It's created when the document's window is set up, if the port is enabled and no other document holds it. It's torn down in `-close` (`Document.m:1398`), which disconnects the client and frees the port. The next document opened claims it. A document that's already linked (master or slave) when it's created doesn't claim the port. | `-stop`/`-start` bracket routine actions (reset, pause, screenshots, cheats, cart swap, reload), so tying the port to them would drop the agent on a screenshot. One document per port keeps it unambiguous. |
+| D10 | **What answers while emulation isn't running.** "Not running" means any of: `-run` has exited (operator pause, any `-stop`/`-start` action, the ROM reloading); the debugger is stopped (`GB_debugger_is_stopped`); or the holder is link-cabled to another document (`_master` or `_slave` set). (Revised for R2.) A remote pause doesn't count: the loop is still live then. `HELLO`, `FRAME`, `KEYS`, `PAUSE`, `RESUME` and `BYE` always answer. `KEYS`, `PAUSE` and `RESUME` set state that takes effect at the next frame boundary. The frame-dependent commands (`WAIT`, `STEP`, `READ`, `READ_DIRECT`) reply `ERR not running`, including any already queued or waiting when emulation stops. **One owner answers at a time** (revised for C1). The queue and a "loop live" flag share one lock. The run loop sets the flag (under the lock) on entry to the single-core branch of `-run` and clears it on exit, and it drains only while holding the lock. Every 100 ms, the socket thread takes the lock. If the loop isn't live, or the debugger is stopped, or the document is linked, the socket thread answers *everything* queued, in order: the always-answerable commands normally, the frame-dependent ones with `ERR not running`. | It's simple, predictable and never hangs. The client retries: RoS-Map's game server treats `ERR not running` as "wait and try again". An operator pause during an agent's run is the operator's prerogative. Without one lock, both threads could answer, and the D4 ordering could break. Linking a cable sends `-run` down its two-core branch (`Document.m:545`), or makes the holder a slave whose own `-run` never runs. Neither drives the remote hooks, so without this rule a `WAIT` would hang while `_running` looked normal. |
+| D11 | **`FRAME` also reports the run state:** `OK <frames> running`, `OK <frames> paused` (remote pause), or `OK <frames> stopped` (D10's "not running", linked included). | One command tells the client whether reads will work and why they don't, without a separate status command. |
+| D12 | **Indicator:** the window title gets " (remote)" while a client is connected, set on the main thread. | It explains why the keyboard does nothing (D7). |
+| D13 | **The app's turbo and speed settings apply as usual.** | Skipped turbo frames are counted (D5), so `FRAME` and `WAIT` stay right at any speed. |
+| D14 | **The protocol carries a version, starting at `1`, returned by `HELLO`.** | It lets a client refuse a port it doesn't understand, and lets the protocol grow (a screen command, say) without breaking anyone. |
+| D15 | **It ships on `develop` via `next`, not on a feature branch from `master`.** | It's a kwigbo feature with no upstream story for now. |
+
+## Proposed design surface
+
+Connection: TCP `127.0.0.1:<GBRemoteControlPort>`. The first line must be
+`HELLO` (D3). Numbers in replies and arguments are hex without `0x`, except
+frame counts and `n`, which are decimal. Commands run strictly in order
+(D4).
+
+| Command | Reply | Meaning |
+|---|---|---|
+| `HELLO` | `OK sameboy-remote 1` | Protocol name and version (D14). Required as the first line (D3). |
+| `FRAME` | `OK <frames> running\|paused\|stopped` | Frames since the document opened (every vblank, D5), and the run state (D11). |
+| `KEYS <mask>` | `OK` | Hold this mask for every frame from the next one on, including the first frame of a `STEP` (D7). Bit i = `GB_key_t` i: 0 Right, 1 Left, 2 Up, 3 Down, 4 A, 5 B, 6 Select, 7 Start. `KEYS 0` releases all. |
+| `WAIT <n>` | `OK <frames>` | Reply after n more frames have run (n ≥ 1). It blocks later commands until it replies (D4). Not while remote-paused: `ERR paused` (use `STEP`). |
+| `READ <addr> <len>` | `OK <hex bytes>` | `GB_safe_read_memory` for addr…addr+len−1, all at the same frame boundary. 1 ≤ len ≤ 4096, no wrap past `FFFF`. |
+| `READ_DIRECT <region> <offset> <len>` | `OK <hex bytes>` | `cart_ram`, `wram`, `vram`, `hram` or `oam` (D6); offset and length bounded by the region's size; 1 ≤ len ≤ 4096. |
+| `PAUSE` | `OK <frames>` | Remote pause from the next frame boundary (D8). When emulation is stopped it replies at once, and the pause holds when emulation restarts. |
+| `STEP <n>` | `OK <frames>` | While remote-paused: run n frames, then pause again. Otherwise `ERR not paused`. |
+| `RESUME` | `OK <frames>` | Clear the remote pause. |
+| `BYE` | `OK` | Clear the mask, clear the remote pause, close. |
+| (anything else) | `ERR <reason>` | `unknown command`, `bad argument`, `busy`, `not running`, `paused`, `not paused`. |
+
+A short exchange, to show the shape (frame numbers illustrative):
+
+```
+> HELLO
+< OK sameboy-remote 1
+> PAUSE
+< OK 1203
+> FRAME
+< OK 1203 paused
+> READ D089 1
+< OK 47
+> KEYS 10
+< OK
+> STEP 12
+< OK 1215
+> KEYS 0
+< OK
+> RESUME
+< OK 1215
+```
+
+The run loop, single-core branch only, in outline. This is a sketch for
+the reviewers, not code to paste. `drain()` takes the queue lock (D10),
+executes queued commands in order, and applies `GB_set_key_mask` (D7):
+
+```
+remote.setLoopLive(true)                 // under the queue lock (D10)
+remote.drain()                           // applies the mask before the first frame (D7)
+while (_running) {
+    if (remote && remote.pausedWithNoSteps) {
+        remote.timedWait(10 ms)          // condition variable, signalled on new command
+        service _pendingAtomicBlock
+        remote.drain()                   // applies the mask, so STEP's first frame has it
+        continue                         // re-checks _running
+    }
+    rewind or GB_run(&_gb)               // vblank callback: frames++, frameEnded = true
+    if (remote && frameEnded) {
+        frameEnded = false
+        remote.frameBoundary()           // WAIT/STEP counting, then drain()
+    }
+    service _pendingAtomicBlock
+}
+remote.setLoopLive(false)                // under the queue lock; socket thread takes over
+```
+
+The code is new files `Cocoa/GBRemoteControl.h/.m`, which the Makefile picks
+up through `ls Cocoa/*.m`. `Document.m` gets small hooks:
+
+- create the listener at window setup and close it in `-close` (D9);
+- the frame counter before `vblankWithType:`'s early return (D5);
+- the loop changes above (D5, D7, D8, D10);
+- the title (D12).
+
+`GBView.m` gets a "remote connected" guard on its game-input paths (D7). No
+change to `Core/`, so the SPM package and the iOS build aren't touched.
+
+## Steps
+
+| # | Host | Action | Validate | Rollback |
+|---|---|---|---|---|
+| 0 | Mac | This TAD at `docs/tads/remote-control.md`, in a PR from `next` to `develop`. Steps 1–3 land as follow-up commits on the same PR (canon's in-repo TAD pattern). | Panel returns STATUS:CLEAN on the TAD. RoS-Map posts STATUS:CLEAN as consumer (Client review status). The operator says go. | Close the PR. |
+| 1 | Mac | Add the listener and the command queue (`GBRemoteControl`), tied to the document's life, with the user default gate and the `HELLO`-first rule (D2, D3, D9). | `make cocoa` builds. With the default unset, `nc 127.0.0.1 8765` is refused. With it set, `HELLO` replies `OK sameboy-remote 1`, and a second connection gets `ERR busy`. `printf 'POST / HTTP/1.1\r\n\r\nKEYS 80\n' \| nc 127.0.0.1 8765` closes with no reply and no button pressed. Closing the document frees the port, and the next document opened claims it. | Revert the files; the default does nothing without the code. |
+| 2 | Mac | The frame boundary in `-run`: frame count, `READ`, `READ_DIRECT`, `KEYS` via `GB_set_key_mask`, `WAIT`; the GBView input guard; the title (D4–D7, D12). | A stdlib Python client (`Misc/remote_control_client.py`, in the fork) checks six things against a running ROM. **1)** `FRAME` rises by about 60 per second at normal speed and faster in turbo. **2)** `READ` of a WRAM address matches the debugger console's examine command. **3)** `KEYS 80` (Start) for a few frames visibly presses Start in a game. **4)** While connected, keyboard, controller and rapid-fire input do nothing, and the title shows " (remote)". **5)** On disconnect, the keyboard works and the title is restored. **6)** Pipelined `WAIT 30` + `FRAME` replies in order, the `FRAME` reply following the `WAIT` reply. | Revert. |
+| 3 | Mac | Remote pause and step in `-run`, D10's "not running" rules and single reply owner, and the linked rule (D7, D8, D10, D11). | **1)** While remote-paused, `FRAME` doesn't change over 5 s, and the battery-save timer, menu reset, save state and window resizing all keep working, with no beachball. **2)** `STEP 10` advances exactly 10. **3)** `KEYS 10; STEP 1; KEYS 0; STEP 1` from a pause: the game's joypad read shows A on exactly the first stepped frame, not the second. **4)** A screenshot, a menu pause and resume, and a reset each leave the client connected; a remote pause survives each of them. **5)** During a menu pause or a debugger break, `READ` and a pending `WAIT` reply `ERR not running` within about 100 ms, and replies stay in order. **6)** Connecting a link cable to the holder: `FRAME` reports `stopped` and `READ` replies `ERR not running` until the cable is disconnected, then both work again. **7)** Closing the window, or quitting the app, while remote-paused exits cleanly. **8)** A client disconnecting while remote-paused resumes the game. | Revert. |
+| 4 | Mac (RoS-Map lane) | The consumer check: RoS-Map's `tools/game_server.py` drives Metroid II through the port (Downstream commitments). | RoS-Map reads the Metroid count and Samus's position live from the app, moves her with `KEYS`, and pauses and steps while deciding. It posts STATUS:CLEAN on the PR. | — |
+
+## Client review status
+
+- [ ] RoS-Map (game server lane): the protocol is its interface contract.
+  Revision 3 changes the protocol a little. Please confirm these:
+  - `HELLO` is required first (D3);
+  - strict ordering, with `WAIT` blocking (D4);
+  - a mask is in effect from the next frame, including a `STEP`'s first
+    (D7);
+  - a linked document reports `stopped` (D10, D11).
+- [x] SameBoy lane: implementation-side sign-off. B1, S1 and S2 are
+  addressed in revision 2; R1, R2 and C1–C4 are folded into revision 3.
+
+## Downstream commitments
+
+- **RoS-Map:**
+  - Builds `tools/game_server.py` with two backends behind one interface:
+    its in-process headless core (which keeps cheats, for checks only) and
+    this port (no cheats, by D1).
+  - Sends `HELLO` first.
+  - Handles `ERR not running` by waiting and retrying (D10).
+  - Records the protocol version it needs.
+- **kwigboy (later, through the operator):** this protocol is a candidate
+  shape for kwigboy's own "play from outside" interface. That would be a
+  separate agreement and a separate TAD, so it doesn't gate this one.
+
+## Progress log
+
+- 2026-12-01: first draft by the RoS-Map agent, handed to the SameBoy lane
+  through the operator.
+- 2026-12-01: SameBoy lane review, round 1: changes needed.
+  - B1: the pause in the vblank callback hangs `performAtomicBlock:` users.
+  - S1: the listener was tied to start/stop.
+  - S2: local input landed between frame boundaries.
+  - Plus corrections to D2, D5, D6, D7 and D9.
+- 2026-12-01: revision 2 by the RoS-Map agent. The pause moved into `-run`,
+  the listener lives with the document, the remote mask is the only key
+  writer, and the "not running" rules and run state were added.
+- 2026-12-01: SameBoy lane review, round 2: nearly clean.
+  - R1: the mask was applied one frame late in a `STEP`.
+  - R2: linking a cable broke the port silently.
+  - C1–C4: one reply owner, `WAIT` blocking, `HELLO` first, and step order
+    versus canon.
+
+  The operator approved folding these in rather than another round trip.
+- 2026-12-01: revision 3 by the SameBoy lane, placed in the fork.
+  - R1 → D7, and Step 3 check 3.
+  - R2 → D9, D10, D11, and Step 3 check 6.
+  - C1 → D10, and the loop sketch.
+  - C2 → D4, the `WAIT` row, and Step 2 check 6.
+  - C3 → D3, and Step 1.
+  - C4 → the new Step 0, replacing the old Step 4.
