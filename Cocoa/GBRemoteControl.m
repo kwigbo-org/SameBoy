@@ -65,6 +65,7 @@ static __weak GBRemoteControl *portHolder;
     if (!self) return nil;
 
     _clientFD = -1;
+    _wakeFDs[0] = _wakeFDs[1] = -1;
     _listenFD = socket(AF_INET, SOCK_STREAM, 0);
     if (_listenFD < 0) {
         NSLog(@"Remote control: socket() failed: %s", strerror(errno));
@@ -120,6 +121,11 @@ static __weak GBRemoteControl *portHolder;
 - (void)dealloc
 {
     [self close];
+    /* The wake pipe is closed only here: the emulation thread may still call -wake
+       after -close (until -[Document stop] returns), and it holds a strong reference
+       while it does, so no writer can remain once we're deallocated. */
+    if (_wakeFDs[0] >= 0) close(_wakeFDs[0]);
+    if (_wakeFDs[1] >= 0) close(_wakeFDs[1]);
 }
 
 - (bool)clientConnected
@@ -215,8 +221,6 @@ static __weak GBRemoteControl *portHolder;
 
     [self disconnectClient];
     close(_listenFD);
-    close(_wakeFDs[0]);
-    close(_wakeFDs[1]);
     dispatch_semaphore_signal(_threadExited);
 }
 

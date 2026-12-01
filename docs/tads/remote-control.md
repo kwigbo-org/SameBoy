@@ -339,3 +339,18 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
   - **(4) `malloc`:** `hex_reply` checks its `malloc` result.
 
   Rebuilt; the 21 Step 2 checks pass.
+- 2026-12-01: panel round 2 on the Step 2 code: CLEAN by majority (3 of
+  4).
+  - **Codex's dissent, valid, fixed:** the socket thread closed the wake
+    pipe on exit. The emulation thread can still call `-wake` after
+    `-close`, until `-[Document stop]` returns, so it could write to a
+    closed and possibly reused descriptor. The pipe is now closed only in
+    `dealloc`. The run loop holds a strong reference while it can call
+    `-wake`, so no writer remains by then. The fds start at -1, so a
+    failed `init` closes nothing.
+
+    Rebuilt; the 21 Step 2 checks pass.
+  - **Operator, by hand:** with `remote_hold.py` connected, the title
+    showed " (remote)". The keyboard, controller and mouse check, and
+    turbo raising `FRAME`'s rate, are still owed. The host is loaded by a
+    kwigboy `make check`, so turbo is best checked after that.
