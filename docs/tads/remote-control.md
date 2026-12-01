@@ -1,8 +1,11 @@
 # TAD — a remote-control port for the SameBoy app (Cocoa)
 
-**Status:** revision 3, proposed for review. It is revision 2 by the RoS-Map
-lane, with the SameBoy lane's round-2 review (R1, R2, C1–C4) folded in
-(see the Progress log).
+**Status:** shipped. It merged to `develop` in #14 (`108a84c`, 2026-12-01),
+with every step and consumer gate passed (see the Progress log). One item
+is open: D7's known limit on in-progress key bounces, which closes when
+upstream takes #17 and a sync brings it to `develop`. This is revision 3:
+revision 2 by the RoS-Map lane, with the SameBoy lane's round-2 review
+(R1, R2, C1–C4) folded in.
 **Requested by:** RoS-Map lane (`kwigbo-org/RoS-Map`), for its game server:
 an agent plays Metroid II with the buttons alone while the operator watches
 it in the SameBoy app.
@@ -485,3 +488,9 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
   and the port held. The listener is now `O_NONBLOCK`, and `acceptClient`
   already returns on a failed `accept()`. Rebuilt; the 21 Step 2 and 14
   Step 3 checks pass, and a second connection still gets `ERR busy`.
+- 2026-12-01: **merged** to `develop` in #14 (`108a84c`).
+  - The last lite round at `74ae3b7` was CLEAN 2 of 3. Its dissent (check
+    `fcntl`'s result on the listener) wasn't chased, under canon's cutoff
+    discipline. The reasoning is in a PR comment.
+  - The TAD's work is done. The one open item is D7's known limit, which
+    waits on #17.

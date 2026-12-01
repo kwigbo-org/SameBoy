@@ -53,9 +53,9 @@ optional.
 
 | Capability | Host |
 |---|---|
-| `make tester`, `make bootroms` | Either — verified on the Mac too (RGBDS installed there); the SDK goldens still run on Linux |
+| `make tester`, `make bootroms` | Either — verified on the Mac too (RGBDS installed there) |
 | `make sdl`, `make libretro`, `make lib` | Linux box |
-| `kwigbo-gb-sdk` harness + pytest goldens that consume `sameboy_tester` | Linux box |
+| `kwigbo-gb-sdk` harness + pytest goldens that consume `sameboy_tester` | **Mac** — the SDK moved off the Linux server (operator, 2026-12-01); it lives at `../kwigbo-gb-sdk` |
 | Review panel + merge scripts (`~/code-review.sh`, `~/merge-pr.sh`) | Either — Linux by default |
 | `swift build` / `swift test` | **Mac only** |
 | `xcodebuild` for iOS simulator + device destinations | **Mac only** |
