@@ -2,8 +2,9 @@
 
 **Status:** shipped. It merged to `develop` in #14 (`108a84c`, 2026-12-01),
 with every step and consumer gate passed (see the Progress log). One item
-is open: D7's known limit on in-progress key bounces, which closes when
-upstream takes #17 and a sync brings it to `develop`. This is revision 3:
+is open: D7's known limit on in-progress key bounces. It closes once the
+core change staged in review-only #17 is submitted to and accepted by
+`LIJI32/SameBoy`, and an upstream sync brings it to `develop`. This is revision 3:
 revision 2 by the RoS-Map lane, with the SameBoy lane's round-2 review
 (R1, R2, C1–C4) folded in.
 **Requested by:** RoS-Map lane (`kwigbo-org/RoS-Map`), for its game server:
@@ -488,9 +489,20 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
   and the port held. The listener is now `O_NONBLOCK`, and `acceptClient`
   already returns on a failed `accept()`. Rebuilt; the 21 Step 2 and 14
   Step 3 checks pass, and a second connection still gets `ERR busy`.
-- 2026-12-01: **merged** to `develop` in #14 (`108a84c`).
-  - The last lite round at `74ae3b7` was CLEAN 2 of 3. Its dissent (check
-    `fcntl`'s result on the listener) wasn't chased, under canon's cutoff
-    discipline. The reasoning is in a PR comment.
-  - The TAD's work is done. The one open item is D7's known limit, which
-    waits on #17.
+- 2026-12-01: lite panel at `74ae3b7`, after the non-blocking listener
+  fix: CLEAN by majority (2 of 3; sonnet and opus-4-7 CLEAN). Codex's
+  dissent asked for `fcntl(_listenFD, F_SETFL, O_NONBLOCK)` to be
+  error-checked. It wasn't chased before merge, under canon's cutoff
+  discipline:
+  - `F_SETFL` on a socket this code created moments earlier has no
+    realistic failure mode;
+  - the same unchecked pattern already covers the client socket and the
+    wake pipe;
+  - the listener change was itself the previous round's fix.
+
+  If it's ever done, it's a follow-up covering all three call sites. The
+  reasoning is also in a comment on #14.
+- 2026-12-01: **merged** to `develop` in #14 (`108a84c`), at `74ae3b7`.
+  The TAD's work is done. The one open item is D7's known limit. It waits
+  on the core change staged in review-only #17 being accepted upstream and
+  synced into `develop`.
