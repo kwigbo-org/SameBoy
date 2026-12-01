@@ -42,18 +42,11 @@ static uint32_t color_to_int(NSColor *color)
     AuthorizationRef _auth;
 }
 
-- (void) applicationDidFinishLaunching:(NSNotification *)notification
+- (void)applicationWillFinishLaunching:(NSNotification *)notification
 {
-    // Refresh icon if launched via a software update
-    if (@available(macOS 26.0, *)) {
-        // Severely broken on macOS 26
-    }
-    else {
-        NSImage *icon = [[NSWorkspace sharedWorkspace] iconForFile:[[NSBundle mainBundle] bundlePath]];
-        icon.size = [NSApplication sharedApplication].applicationIconImage.size;
-        [NSApplication sharedApplication].applicationIconImage = icon;
-    }
-    
+    /* Register defaults here rather than in applicationDidFinishLaunching:, because
+       files passed on the command line or opened from Finder at launch are opened
+       before that is called, and would otherwise read every default as 0. */
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     for (unsigned i = 0; i < GBKeyboardButtonCount; i++) {
         if ([[defaults objectForKey:button_to_preference_name(i, 0)] isKindOfClass:[NSString class]]) {
@@ -228,6 +221,19 @@ static uint32_t color_to_int(NSColor *color)
                                                               @"NSToolbarItemForcesStandardSize": @YES, // Forces Monterey to resepect toolbar item sizes
                                                               @"NSToolbarItemWarnOnMinMaxSize": @NO, // Not going to use Constraints, Apple
                                                               }];
+}
+
+- (void) applicationDidFinishLaunching:(NSNotification *)notification
+{
+    // Refresh icon if launched via a software update
+    if (@available(macOS 26.0, *)) {
+        // Severely broken on macOS 26
+    }
+    else {
+        NSImage *icon = [[NSWorkspace sharedWorkspace] iconForFile:[[NSBundle mainBundle] bundlePath]];
+        icon.size = [NSApplication sharedApplication].applicationIconImage.size;
+        [NSApplication sharedApplication].applicationIconImage = icon;
+    }
     
     [JOYController startOnRunLoop:[NSRunLoop currentRunLoop] withOptions:@{
         JOYAxes2DEmulateButtonsKey: @YES,
