@@ -1,0 +1,428 @@
+#import "GBRemoteControl.h"
+#import <sys/socket.h>
+#import <netinet/in.h>
+#import <arpa/inet.h>
+#import <poll.h>
+#import <fcntl.h>
+#import <unistd.h>
+#import <errno.h>
+
+#define PROTOCOL_VERSION 1
+#define POLL_INTERVAL_MS 100 // D10: how often the socket thread checks for a stopped loop
+#define MAX_LINE_LENGTH 256
+#define MAX_READ_LENGTH 4096
+#define MAX_PENDING_OUTPUT (1024 * 1024)
+
+/* Only one document may hold the port (D9). Guarded by @synchronized on the class. */
+static __weak GBRemoteControl *portHolder;
+
+@implementation GBRemoteControl
+{
+    NSThread *_thread;
+    dispatch_semaphore_t _threadExited;
+    volatile bool _closing;
+
+    int _listenFD;
+    int _clientFD;
+    int _wakeFDs[2];
+    NSMutableData *_input; // Socket thread only
+    bool _sawHello; // Socket thread only
+
+    /* Everything below is guarded by _lock. Only one owner executes and answers the
+       queue at a time: the run loop while it's live, otherwise the socket thread (D10). */
+    NSCondition *_lock;
+    NSMutableArray<NSString *> *_queue;
+    NSMutableData *_output;
+    bool _closeAfterFlush;
+    bool _loopLive;
+    uint64_t _frames;
+    uint8_t _keyMask;
+    bool _remotePaused;
+}
+
++ (instancetype)remoteControlIfEnabled
+{
+    NSInteger port = [[NSUserDefaults standardUserDefaults] integerForKey:@"GBRemoteControlPort"];
+    if (port <= 0 || port > 0xFFFF) return nil;
+
+    @synchronized (self) {
+        if (portHolder) return nil;
+        GBRemoteControl *remote = [[self alloc] initWithPort:port];
+        portHolder = remote;
+        return remote;
+    }
+}
+
+- (instancetype)initWithPort:(NSInteger)port
+{
+    self = [super init];
+    if (!self) return nil;
+
+    _clientFD = -1;
+    _listenFD = socket(AF_INET, SOCK_STREAM, 0);
+    if (_listenFD < 0) {
+        NSLog(@"Remote control: socket() failed: %s", strerror(errno));
+        return nil;
+    }
+    int one = 1;
+    setsockopt(_listenFD, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+    struct sockaddr_in address = {0,};
+    address.sin_len = sizeof(address);
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // D3: loopback only
+    if (bind(_listenFD, (struct sockaddr *)&address, sizeof(address)) || listen(_listenFD, 2)) {
+        NSLog(@"Remote control: can't listen on 127.0.0.1:%ld: %s", (long)port, strerror(errno));
+        close(_listenFD);
+        return nil;
+    }
+
+    if (pipe(_wakeFDs)) {
+        NSLog(@"Remote control: pipe() failed: %s", strerror(errno));
+        close(_listenFD);
+        return nil;
+    }
+    fcntl(_wakeFDs[0], F_SETFL, O_NONBLOCK);
+    fcntl(_wakeFDs[1], F_SETFL, O_NONBLOCK);
+
+    _input = [NSMutableData data];
+    _lock = [[NSCondition alloc] init];
+    _queue = [NSMutableArray array];
+    _output = [NSMutableData data];
+    _threadExited = dispatch_semaphore_create(0);
+    _thread = [[NSThread alloc] initWithTarget:self selector:@selector(socketThread) object:nil];
+    _thread.name = @"SameBoy remote control";
+    [_thread start];
+    return self;
+}
+
+- (void)close
+{
+    if (_closing) return;
+    _closing = true;
+    if (!_thread) return; // init failed before the listener started
+    [self wake];
+    dispatch_semaphore_wait(_threadExited, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
+    @synchronized ([GBRemoteControl class]) {
+        if (portHolder == self) {
+            portHolder = nil;
+        }
+    }
+}
+
+- (void)dealloc
+{
+    [self close];
+}
+
+- (bool)clientConnected
+{
+    [_lock lock];
+    bool ret = _clientFD >= 0;
+    [_lock unlock];
+    return ret;
+}
+
+#pragma mark - Socket thread
+
+- (void)wake
+{
+    char byte = 0;
+    write(_wakeFDs[1], &byte, 1);
+}
+
+- (void)socketThread
+{
+    while (!_closing) {
+        struct pollfd fds[3] = {
+            {.fd = _listenFD, .events = POLLIN},
+            {.fd = _wakeFDs[0], .events = POLLIN},
+            {.fd = _clientFD, .events = 0},
+        };
+        nfds_t count = 2;
+        if (_clientFD >= 0) {
+            [_lock lock];
+            fds[2].events = POLLIN | (_output.length? POLLOUT : 0);
+            [_lock unlock];
+            count = 3;
+        }
+        poll(fds, count, POLL_INTERVAL_MS);
+        if (_closing) break;
+
+        if (fds[1].revents & POLLIN) {
+            char buffer[64];
+            while (read(_wakeFDs[0], buffer, sizeof(buffer)) > 0);
+        }
+        if (fds[0].revents & POLLIN) {
+            [self acceptClient];
+        }
+        if (count == 3 && (fds[2].revents & (POLLIN | POLLHUP | POLLERR))) {
+            [self readClient];
+        }
+
+        [self answerIfLoopNotLive];
+        [self flushOutput];
+    }
+
+    [self disconnectClient];
+    close(_listenFD);
+    close(_wakeFDs[0]);
+    close(_wakeFDs[1]);
+    dispatch_semaphore_signal(_threadExited);
+}
+
+- (void)acceptClient
+{
+    int fd = accept(_listenFD, NULL, NULL);
+    if (fd < 0) return;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+
+    if (_clientFD >= 0) {
+        // D3: one client at a time
+        static const char busy[] = "ERR busy\n";
+        write(fd, busy, sizeof(busy) - 1);
+        close(fd);
+        return;
+    }
+
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    [_lock lock];
+    _clientFD = fd;
+    _closeAfterFlush = false;
+    [_queue removeAllObjects];
+    _output.length = 0;
+    [_lock unlock];
+    _input.length = 0;
+    _sawHello = false;
+}
+
+- (void)disconnectClient
+{
+    if (_clientFD < 0) return;
+    [_lock lock];
+    close(_clientFD);
+    _clientFD = -1;
+    [_queue removeAllObjects];
+    _output.length = 0;
+    _closeAfterFlush = false;
+    // D7, D8: disconnecting releases every key and resumes the game
+    _keyMask = 0;
+    _remotePaused = false;
+    [_lock signal];
+    [_lock unlock];
+    _input.length = 0;
+}
+
+- (void)readClient
+{
+    uint8_t buffer[1024];
+    ssize_t length = read(_clientFD, buffer, sizeof(buffer));
+    if (length == 0 || (length < 0 && errno != EAGAIN && errno != EINTR)) {
+        [self disconnectClient];
+        return;
+    }
+    if (length < 0) return;
+    [_input appendBytes:buffer length:length];
+
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    while (true) {
+        const uint8_t *bytes = _input.bytes;
+        const uint8_t *newline = memchr(bytes, '\n', _input.length);
+        if (!newline) break;
+        size_t lineLength = newline - bytes;
+        size_t trimmedLength = lineLength;
+        if (trimmedLength && bytes[trimmedLength - 1] == '\r') {
+            trimmedLength--;
+        }
+        NSString *line = [[NSString alloc] initWithBytes:bytes length:trimmedLength encoding:NSASCIIStringEncoding];
+        [_input replaceBytesInRange:NSMakeRange(0, lineLength + 1) withBytes:NULL length:0];
+        if (!line || line.length > MAX_LINE_LENGTH) {
+            [self disconnectClient];
+            return;
+        }
+        if (!_sawHello) {
+            /* D3: anything but HELLO first closes the connection with no reply and
+               nothing executed, which defeats cross-protocol requests (HTTP, etc.) */
+            if (![line isEqualToString:@"HELLO"]) {
+                [self disconnectClient];
+                return;
+            }
+            _sawHello = true;
+        }
+        [lines addObject:line];
+    }
+    if (_input.length > MAX_LINE_LENGTH) {
+        [self disconnectClient];
+        return;
+    }
+
+    if (lines.count) {
+        [_lock lock];
+        [_queue addObjectsFromArray:lines];
+        [_lock signal]; // D8: wakes a remote-paused run loop
+        [_lock unlock];
+    }
+}
+
+- (void)flushOutput
+{
+    if (_clientFD < 0) return;
+    [_lock lock];
+    if (_output.length) {
+        ssize_t written = write(_clientFD, _output.bytes, _output.length);
+        if (written > 0) {
+            [_output replaceBytesInRange:NSMakeRange(0, written) withBytes:NULL length:0];
+        }
+        else if (written < 0 && errno != EAGAIN && errno != EINTR) {
+            [_lock unlock];
+            [self disconnectClient];
+            return;
+        }
+    }
+    bool shouldClose = (_closeAfterFlush && !_output.length) || _output.length > MAX_PENDING_OUTPUT;
+    [_lock unlock];
+    if (shouldClose) {
+        [self disconnectClient];
+    }
+}
+
+/* D10: while the run loop isn't live, the socket thread answers everything queued,
+   in order. Frame-dependent commands reply ERR not running. */
+- (void)answerIfLoopNotLive
+{
+    [_lock lock];
+    if (!_loopLive) {
+        [self executeQueueLocked];
+    }
+    [_lock unlock];
+}
+
+#pragma mark - Commands
+
+/* Must be called with _lock held, by the queue's current owner (D10). */
+- (void)executeQueueLocked
+{
+    while (_queue.count && !_closeAfterFlush) {
+        NSString *line = _queue.firstObject;
+        [_queue removeObjectAtIndex:0];
+        NSString *reply = [self replyForLineLocked:line];
+        [_output appendData:[[reply stringByAppendingString:@"\n"] dataUsingEncoding:NSASCIIStringEncoding]];
+    }
+    if (_output.length) {
+        [self wake];
+    }
+}
+
+static bool parse_hex(NSString *string, unsigned max, unsigned *out)
+{
+    if (string.length == 0 || string.length > 8) return false;
+    unsigned value = 0;
+    for (unsigned i = 0; i < string.length; i++) {
+        unichar c = [string characterAtIndex:i];
+        unsigned digit;
+        if (c >= '0' && c <= '9') digit = c - '0';
+        else if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
+        else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
+        else return false;
+        value = value * 16 + digit;
+    }
+    if (value > max) return false;
+    *out = value;
+    return true;
+}
+
+static bool parse_decimal(NSString *string, unsigned min, unsigned max, unsigned *out)
+{
+    if (string.length == 0 || string.length > 9) return false;
+    unsigned value = 0;
+    for (unsigned i = 0; i < string.length; i++) {
+        unichar c = [string characterAtIndex:i];
+        if (c < '0' || c > '9') return false;
+        value = value * 10 + (c - '0');
+    }
+    if (value < min || value > max) return false;
+    *out = value;
+    return true;
+}
+
+- (NSString *)frameReplyLocked
+{
+    return [NSString stringWithFormat:@"OK %llu", _frames];
+}
+
+- (NSString *)replyForLineLocked:(NSString *)line
+{
+    NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
+    NSString *command = words.firstObject;
+    NSUInteger argc = words.count - 1;
+
+    if ([command isEqualToString:@"HELLO"] && argc == 0) {
+        return [NSString stringWithFormat:@"OK sameboy-remote %u", PROTOCOL_VERSION];
+    }
+    if ([command isEqualToString:@"FRAME"] && argc == 0) {
+        const char *state = !_loopLive? "stopped" : _remotePaused? "paused" : "running";
+        return [NSString stringWithFormat:@"OK %llu %s", _frames, state];
+    }
+    if ([command isEqualToString:@"KEYS"]) {
+        unsigned mask;
+        if (argc != 1 || !parse_hex(words[1], 0xFF, &mask)) return @"ERR bad argument";
+        _keyMask = mask;
+        return @"OK";
+    }
+    if ([command isEqualToString:@"PAUSE"] && argc == 0) {
+        _remotePaused = true;
+        return [self frameReplyLocked];
+    }
+    if ([command isEqualToString:@"RESUME"] && argc == 0) {
+        _remotePaused = false;
+        [_lock signal];
+        return [self frameReplyLocked];
+    }
+    if ([command isEqualToString:@"BYE"] && argc == 0) {
+        _keyMask = 0;
+        _remotePaused = false;
+        _closeAfterFlush = true;
+        [_lock signal];
+        return @"OK";
+    }
+
+    /* Frame-dependent commands: validate arguments first, then D10's "not running" */
+    if ([command isEqualToString:@"WAIT"] || [command isEqualToString:@"STEP"]) {
+        unsigned n;
+        if (argc != 1 || !parse_decimal(words[1], 1, 1000000, &n)) return @"ERR bad argument";
+        if (!_loopLive) return @"ERR not running";
+        bool isWait = [command isEqualToString:@"WAIT"];
+        if (isWait && _remotePaused) return @"ERR paused";
+        if (!isWait && !_remotePaused) return @"ERR not paused";
+        return @"ERR not running"; // Frame counting lands in step 2
+    }
+    if ([command isEqualToString:@"READ"]) {
+        unsigned address, length;
+        if (argc != 2 ||
+            !parse_hex(words[1], 0xFFFF, &address) ||
+            !parse_decimal(words[2], 1, MAX_READ_LENGTH, &length) ||
+            address + length > 0x10000) {
+            return @"ERR bad argument";
+        }
+        return @"ERR not running"; // Memory access lands in step 2
+    }
+    if ([command isEqualToString:@"READ_DIRECT"]) {
+        unsigned offset, length;
+        if (argc != 3 ||
+            ![@[@"cart_ram", @"wram", @"vram", @"hram", @"oam"] containsObject:words[1]] ||
+            !parse_hex(words[2], 0xFFFFFF, &offset) ||
+            !parse_decimal(words[3], 1, MAX_READ_LENGTH, &length)) {
+            return @"ERR bad argument";
+        }
+        return @"ERR not running"; // Memory access lands in step 2
+    }
+
+    if ([@[@"HELLO", @"FRAME", @"PAUSE", @"RESUME", @"BYE"] containsObject:command]) {
+        return @"ERR bad argument";
+    }
+    return @"ERR unknown command";
+}
+
+@end

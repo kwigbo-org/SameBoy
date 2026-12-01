@@ -213,3 +213,39 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
   the `READ` row. RoS-Map runs Step 4 once Steps 1–3 land. TAD gates: the
   panel CLEAN (round 3) and the consumer CLEAN; the operator's go is
   pending.
+- 2026-12-01: operator go. **Step 1 landed** (`Cocoa/GBRemoteControl.h/.m`,
+  plus `Document.m` hooks: create after a successful ROM load, skipping GBS
+  files; close first thing in `-close`).
+  - Design notes:
+    - The listener is a BSD socket on its own thread, with `poll`, a
+      100 ms tick (D10) and a self-pipe for prompt wakeups.
+    - One `NSCondition` guards the queue, the reply buffer and the remote
+      state. It's also D8's condition variable for Step 3.
+    - Replies go into a buffer that only the socket thread writes to the
+      socket, so the emulation thread never blocks on a slow client. The
+      client socket is non-blocking with `SO_NOSIGPIPE`. A client is
+      dropped above 1 MiB of unread replies or a 256-byte line.
+    - No run loop is wired yet, so the loop is never live. The socket
+      thread answers everything under D10: `FRAME` reports `stopped`, and
+      the frame-dependent commands reply `ERR not running` after argument
+      checks.
+  - Validation, on the Mac with `make cocoa` (clean build) and the built
+    app launched with `-GBRemoteControlPort 8765` (the arguments domain,
+    so nothing persisted), using a stdlib client:
+    - with the default unset, the connection is refused;
+    - the port listens on `127.0.0.1:8765` only (`lsof`);
+    - `HELLO` replies `OK sameboy-remote 1`;
+    - 16 pipelined commands answer in order with the expected replies and
+      errors;
+    - a second connection gets `ERR busy` and the first is still served;
+    - `BYE` replies `OK` and closes;
+    - `POST / HTTP/1.1…KEYS 80` is closed with no reply;
+    - reconnecting after a disconnect works.
+
+    All pass.
+  - **Still owed for Step 1:** "closing the document frees the port, and
+    the next document opened claims it." It needs a window closed by hand.
+    Scripting it through System Events timed out on a macOS permission
+    prompt. The operator will check it by hand. "No button pressed" for
+    the HTTP case can only be observed once Step 2 wires the keys. Step
+    2's check 3 covers it.

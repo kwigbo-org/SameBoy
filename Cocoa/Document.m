@@ -16,6 +16,7 @@
 #import "GBPaletteView.h"
 #import "GBHexStatusBarRepresenter.h"
 #import "NSObject+DefaultsObserver.h"
+#import "GBRemoteControl.h"
 #import <pthread/sched.h>
 
 #define likely(x)   GB_likely(x)
@@ -124,8 +125,10 @@
     __weak NSThread *_emulationThread;
     
     GBCheatSearchController *_cheatSearchController;
-    
+
     bool _romModified;
+
+    GBRemoteControl *_remoteControl;
 }
 
 static void boot_rom_load(GB_gameboy_t *gb, GB_boot_rom_t type)
@@ -1064,6 +1067,9 @@ again:;
         });
     }
     else {
+        if (!self.gbsPlayerView) {
+            _remoteControl = [GBRemoteControl remoteControlIfEnabled];
+        }
         [self reset:nil];
     }
 }
@@ -1397,6 +1403,8 @@ static bool is_path_writeable(const char *path)
 
 - (void)close
 {
+    [_remoteControl close];
+    _remoteControl = nil;
     [self disconnectLinkCable];
     if (!self.gbsPlayerView) {
         [[NSUserDefaults standardUserDefaults] setInteger:self.mainWindow.frame.size.width forKey:@"LastWindowWidth"];
