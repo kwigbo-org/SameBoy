@@ -269,6 +269,14 @@ void GB_set_allow_illegal_inputs(GB_gameboy_t *gb, bool allow)
 void GB_set_emulate_joypad_bouncing(GB_gameboy_t *gb, bool emulate)
 {
     gb->no_bouncing_emulation = !emulate;
+    if (!emulate) {
+        /* Also cancel bounces already in progress, or a key changed just before this
+           call would keep flickering for the rest of its bounce period */
+        for (unsigned i = 0; i < GB_KEY_MAX; i++) {
+            gb->key_bounce_timing[i] = 0;
+        }
+        gb->inputs_changed = true;
+    }
 }
 
 void GB_set_update_input_hint_callback(GB_gameboy_t *gb, GB_update_input_hint_callback_t callback)
