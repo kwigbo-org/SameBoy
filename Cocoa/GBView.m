@@ -769,8 +769,13 @@ static const uint8_t workboy_vk_to_key[] = {
                 case JOYButtonUsageDPadRight:
                 case JOYButtonUsageDPadUp:
                 case JOYButtonUsageDPadDown:
+                    continue;
+                // Releases still clear rapid fire, or it would resume by itself after the client leaves
                 case GBJoyKitRapidA:
+                    if (!button.isPressed) _rapidA[effectivePlayer] = false;
+                    continue;
                 case GBJoyKitRapidB:
+                    if (!button.isPressed) _rapidB[effectivePlayer] = false;
                     continue;
             }
         }

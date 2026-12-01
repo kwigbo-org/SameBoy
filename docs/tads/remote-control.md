@@ -320,3 +320,22 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
     keyboard, controller and mouse do nothing and the title shows
     " (remote)"; after disconnect both come back. `FRAME` rises faster in
     turbo.
+- 2026-12-01: panel round 1 on the Step 2 code: 1 of 4 CLEAN. All four
+  findings fixed:
+  - **(1) Rapid fire:** the controller guard skipped rapid-fire button
+    releases, leaving rapid fire stuck on after a disconnect. Releases now
+    still clear `_rapidA`/`_rapidB`.
+  - **(2) `WAIT` latency:** a `WAIT` completing with nothing queued behind
+    it didn't wake the socket thread, so its reply waited for the 100 ms
+    poll tick. That capped a lock-step agent at about 10 `WAIT`s a second.
+    It now wakes immediately. A new check: 20 lock-step `WAIT 1`s advance
+    42 frames (about 2 per round trip), where the bug would give 120 or
+    more. It's measured in frames because the host was heavily loaded
+    (load average about 360) and wall-clock rates varied between 48 and
+    60 fps.
+  - **(3) SGB multiplayer:** GBView blocks local input for every player,
+    so while connected the remote now holds players 1–3 released
+    (`GB_set_key_mask_for_player(…, 0, player)`), not just player 0.
+  - **(4) `malloc`:** `hex_reply` checks its `malloc` result.
+
+  Rebuilt; the 21 Step 2 checks pass.

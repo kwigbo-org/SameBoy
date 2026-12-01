@@ -153,6 +153,7 @@ static __weak GBRemoteControl *portHolder;
     if (_waiting && !--_waitRemaining) {
         _waiting = false;
         [self appendReplyLocked:[self frameReplyLocked]];
+        [self wake]; // Even if nothing else is queued behind the WAIT
     }
     [self executeQueueLocked:gb];
     [_lock unlock];
@@ -389,6 +390,11 @@ static __weak GBRemoteControl *portHolder;
     if (_clientFD >= 0) {
         GB_set_use_faux_analog_inputs(gb, 0, false);
         GB_set_key_mask(gb, (GB_key_mask_t)_keyMask);
+        /* GBView ignores local input for every player while connected, so players 1-3
+           (SGB multiplayer) are held released rather than left with stale keys. */
+        for (unsigned player = 1; player < GB_get_player_count(gb); player++) {
+            GB_set_key_mask_for_player(gb, 0, player);
+        }
     }
     else if (_releaseKeys) {
         GB_set_key_mask(gb, 0);
@@ -432,6 +438,7 @@ static NSString *hex_reply(const uint8_t *bytes, unsigned length)
 {
     static const char digits[] = "0123456789ABCDEF";
     char *buffer = malloc(3 + length * 2 + 1);
+    if (!buffer) return @"ERR out of memory";
     memcpy(buffer, "OK ", 3);
     for (unsigned i = 0; i < length; i++) {
         buffer[3 + i * 2] = digits[bytes[i] >> 4];
