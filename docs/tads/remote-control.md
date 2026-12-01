@@ -258,3 +258,15 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
     `GB_get_direct_access`'s size before reading.
 
   Rebuilt; the Step 1 checks pass again.
+- 2026-12-01: **Step 1 complete.** The operator ran the check that was
+  owed, by hand, on the app built from `836279d` (`next` with #16's
+  launch-defaults fix merged in from `develop`):
+  1. Launch with `-GBRemoteControlPort 8765` and a ROM.
+  2. ⌘W.
+  3. File → Open a second ROM.
+  4. Close it, then open another.
+
+  With no document open, nothing listened on 8765 (`lsof`). With the
+  reopened document, `127.0.0.1:8765` was listening and answered `HELLO` /
+  `FRAME` / `BYE` with `OK sameboy-remote 1` / `OK 0 stopped` / `OK`. The
+  port follows the open document per D9.
