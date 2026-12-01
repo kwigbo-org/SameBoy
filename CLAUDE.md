@@ -53,7 +53,8 @@ optional.
 
 | Capability | Host |
 |---|---|
-| `make tester`, `make sdl`, `make libretro`, `make lib`, `make bootroms` | Linux box |
+| `make tester`, `make bootroms` | Either — verified on the Mac too (RGBDS installed there); the SDK goldens still run on Linux |
+| `make sdl`, `make libretro`, `make lib` | Linux box |
 | `kwigbo-gb-sdk` harness + pytest goldens that consume `sameboy_tester` | Linux box |
 | Review panel + merge scripts (`~/code-review.sh`, `~/merge-pr.sh`) | Either — Linux by default |
 | `swift build` / `swift test` | **Mac only** |
