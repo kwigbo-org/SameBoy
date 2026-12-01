@@ -424,6 +424,11 @@ static __weak GBRemoteControl *portHolder;
 - (void)applyKeysLocked:(GB_gameboy_t *)gb
 {
     if (_clientFD >= 0) {
+        /* No switch-bounce emulation while the remote holds the keypad: a changed key
+           would otherwise flicker for ~0xFFF cycles, and games that read the joypad in
+           their vblank handler would see the previous mask on a STEP's first frame (D7).
+           Cocoa never changes this setting, so it's simply turned back on on release. */
+        GB_set_emulate_joypad_bouncing(gb, false);
         GB_set_use_faux_analog_inputs(gb, 0, false);
         GB_set_key_mask(gb, (GB_key_mask_t)_keyMask);
         /* GBView ignores local input for every player while connected, so players 1-3
@@ -435,6 +440,7 @@ static __weak GBRemoteControl *portHolder;
     }
     else if (_releaseKeys) {
         GB_set_key_mask(gb, 0);
+        GB_set_emulate_joypad_bouncing(gb, true);
         _releaseKeys = false;
     }
 }
