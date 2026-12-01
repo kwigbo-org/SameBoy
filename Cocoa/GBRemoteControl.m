@@ -86,6 +86,9 @@ static __weak GBRemoteControl *portHolder;
         close(_listenFD);
         return nil;
     }
+    /* Non-blocking, so a connection that vanishes between poll() and accept() makes
+       accept() fail with EAGAIN instead of blocking the socket thread */
+    fcntl(_listenFD, F_SETFL, O_NONBLOCK);
 
     if (pipe(_wakeFDs)) {
         NSLog(@"Remote control: pipe() failed: %s", strerror(errno));

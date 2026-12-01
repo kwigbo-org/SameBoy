@@ -478,3 +478,10 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
     without writing beside it, open it through a `.gbcart` folder whose
     `rom.gbl` points at the dump, so `battery.sav` stays in that folder.
   - All TAD gates are met except the operator's merge go.
+- 2026-12-01: lite panel at `fc022e6`: CLEAN by majority (2 of 3).
+  Codex's dissent was valid and is fixed before merge. The listening
+  socket was blocking, so a connection that vanished between `poll()` and
+  `accept()` could block the socket thread, leaving `-close` to time out
+  and the port held. The listener is now `O_NONBLOCK`, and `acceptClient`
+  already returns on a failed `accept()`. Rebuilt; the 21 Step 2 and 14
+  Step 3 checks pass, and a second connection still gets `ERR busy`.
