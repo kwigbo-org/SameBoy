@@ -145,12 +145,9 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
 
 ## Client review status
 
-- [ ] RoS-Map (game server lane): **re-confirmation requested** for one
-  change after its sign-off. While a client is connected, switch-bounce
-  emulation is off (D7, operator decision 2026-12-01). Presses and
-  releases are therefore clean from the first frame, even for
-  vblank-time joypad reads like Metroid II's.
-  STATUS:CLEAN at `732fcf9` (consumer review on PR #14, 2026-12-01). It
+- [x] RoS-Map (game server lane): STATUS:CLEAN at `732fcf9` (protocol),
+  then at `6989ec0`. The second re-confirmed D7 (bounce emulation off while
+  connected, and the known limit) and passed Step 4. It
   confirmed the four revision-3 changes: `HELLO` first (D3), strict
   ordering with `WAIT` blocking (D4), a mask in effect from the next frame
   including a `STEP`'s first (D7), and a linked document reporting
@@ -460,3 +457,24 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
     `joyprobe.gb` showed it: disabling bouncing right after a press read A
     correctly in the first frame 10 of 20 times before the fix and 20 of
     20 after.
+- 2026-12-01: **Step 4 complete. RoS-Map STATUS:CLEAN at `6989ec0`**
+  (consumer comment on PR #14).
+  - **D7 re-confirmed.** The known limit can't reach the game server: its
+    agent never touches local keys, and it sends `HELLO`, `PAUSE` and its
+    first `KEYS` well after any.
+  - **Step 4.** RoS-Map's `tools/sameboy_remote.py` drove Metroid II in
+    the app, built from `6989ec0`. All passed:
+    - the header read `METROID2`;
+    - `PAUSE` held, and `STEP 10` was exact;
+    - it read the bank, the Metroid count, health and Samus's position;
+    - Right and Left moved her;
+    - A held for 1 and for 4 stepped frames reached the game's own input
+      bytes (`$FF80` held, `$FF81` new) on exactly those frames;
+    - A held for 4 frames jumped;
+    - `READ_DIRECT` `wram` and `cart_ram` both worked;
+    - the game ran at 60 frames a second.
+  - **Consumer note, not a TAD defect.** The app writes the battery save
+    beside the ROM it opens, following symlinks. To drive a read-only dump
+    without writing beside it, open it through a `.gbcart` folder whose
+    `rom.gbl` points at the dump, so `battery.sav` stays in that folder.
+  - All TAD gates are met except the operator's merge go.
