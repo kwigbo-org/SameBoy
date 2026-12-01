@@ -354,3 +354,11 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
     showed " (remote)". The keyboard, controller and mouse check, and
     turbo raising `FRAME`'s rate, are still owed. The host is loaded by a
     kwigboy `make check`, so turbo is best checked after that.
+- 2026-12-01: **Step 2 complete.** The operator ran the remaining checks
+  by hand after kwigboy's `make check` freed the host, using
+  `remote_hold.py` connected with the SameBoy window in front:
+  - arrow keys, X, Z, Return, controller buttons and a mouse click did
+    nothing to the game;
+  - holding turbo (space) raised `FRAME`'s per-second count well above
+    60;
+  - after `BYE`, local input worked again and " (remote)" left the title.
