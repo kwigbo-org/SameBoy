@@ -22,12 +22,14 @@ static __weak GBRemoteControl *portHolder;
     NSThread *_thread;
     dispatch_semaphore_t _threadExited;
     atomic_bool _closing;
+    atomic_bool _connected; // Mirrors _clientFD >= 0, readable from any thread without the lock
 
     int _listenFD;
     int _clientFD;
     int _wakeFDs[2];
     NSMutableData *_input; // Socket thread only
     bool _sawHello; // Socket thread only
+    bool _frameEnded; // Emulation thread only
 
     /* Everything below is guarded by _lock. Only one owner executes and answers the
        queue at a time: the run loop while it's live, otherwise the socket thread (D10). */
@@ -38,7 +40,10 @@ static __weak GBRemoteControl *portHolder;
     bool _loopLive;
     uint64_t _frames;
     uint8_t _keyMask;
+    bool _releaseKeys; // A client disconnected; the emulation thread still has to clear the keypad
     bool _remotePaused;
+    bool _waiting; // A WAIT is pending; the queue is blocked behind it (D4)
+    unsigned _waitRemaining;
 }
 
 + (instancetype)remoteControlIfEnabled
@@ -119,10 +124,51 @@ static __weak GBRemoteControl *portHolder;
 
 - (bool)clientConnected
 {
+    return _connected;
+}
+
+#pragma mark - Emulation thread
+
+- (void)vblank
+{
+    _frameEnded = true;
+}
+
+- (void)runLoopStarted:(GB_gameboy_t *)gb
+{
     [_lock lock];
-    bool ret = _clientFD >= 0;
+    _loopLive = true;
+    _frameEnded = false;
+    // D7: anything queued while stopped, KEYS included, takes effect before the first frame
+    [self executeQueueLocked:gb];
     [_lock unlock];
-    return ret;
+}
+
+- (void)frameBoundary:(GB_gameboy_t *)gb
+{
+    if (!_frameEnded) return;
+    _frameEnded = false;
+    [_lock lock];
+    _frames++;
+    if (_waiting && !--_waitRemaining) {
+        _waiting = false;
+        [self appendReplyLocked:[self frameReplyLocked]];
+    }
+    [self executeQueueLocked:gb];
+    [_lock unlock];
+}
+
+- (void)runLoopStopped
+{
+    [_lock lock];
+    _loopLive = false;
+    if (_waiting) {
+        // D10: a pending WAIT can't complete while emulation isn't running
+        _waiting = false;
+        [self appendReplyLocked:@"ERR not running"];
+    }
+    [_lock unlock];
+    [self wake]; // The socket thread owns the queue from here on
 }
 
 #pragma mark - Socket thread
@@ -192,11 +238,15 @@ static __weak GBRemoteControl *portHolder;
     [_lock lock];
     _clientFD = fd;
     _closeAfterFlush = false;
+    _keyMask = 0;
+    _releaseKeys = false;
     [_queue removeAllObjects];
     _output.length = 0;
+    _connected = true;
     [_lock unlock];
     _input.length = 0;
     _sawHello = false;
+    if (self.connectionChanged) self.connectionChanged();
 }
 
 - (void)disconnectClient
@@ -205,15 +255,19 @@ static __weak GBRemoteControl *portHolder;
     [_lock lock];
     close(_clientFD);
     _clientFD = -1;
+    _connected = false;
     [_queue removeAllObjects];
     _output.length = 0;
     _closeAfterFlush = false;
     // D7, D8: disconnecting releases every key and resumes the game
     _keyMask = 0;
+    _releaseKeys = true;
     _remotePaused = false;
+    _waiting = false;
     [_lock signal];
     [_lock unlock];
     _input.length = 0;
+    if (self.connectionChanged) self.connectionChanged();
 }
 
 - (void)readClient
@@ -295,24 +349,50 @@ static __weak GBRemoteControl *portHolder;
 {
     [_lock lock];
     if (!_loopLive) {
-        [self executeQueueLocked];
+        [self executeQueueLocked:NULL];
     }
     [_lock unlock];
 }
 
 #pragma mark - Commands
 
-/* Must be called with _lock held, by the queue's current owner (D10). */
-- (void)executeQueueLocked
+- (void)appendReplyLocked:(NSString *)reply
 {
-    while (_queue.count && !_closeAfterFlush) {
+    [_output appendData:[[reply stringByAppendingString:@"\n"] dataUsingEncoding:NSASCIIStringEncoding]];
+}
+
+/* Must be called with _lock held, by the queue's current owner (D10). gb is NULL when
+   the socket thread is the owner, i.e. when emulation isn't running. */
+- (void)executeQueueLocked:(GB_gameboy_t *)gb
+{
+    size_t outputLength = _output.length;
+    while (_queue.count && !_closeAfterFlush && !_waiting) {
         NSString *line = _queue.firstObject;
         [_queue removeObjectAtIndex:0];
-        NSString *reply = [self replyForLineLocked:line];
-        [_output appendData:[[reply stringByAppendingString:@"\n"] dataUsingEncoding:NSASCIIStringEncoding]];
+        NSString *reply = [self replyForLineLocked:line gb:gb];
+        if (reply) {
+            [self appendReplyLocked:reply];
+        }
     }
-    if (_output.length) {
+    if (gb) {
+        [self applyKeysLocked:gb];
+    }
+    if (_output.length != outputLength) {
         [self wake];
+    }
+}
+
+/* D7: while a client is connected the remote mask is the only writer of key state, so
+   it's re-applied at every drain, which also overrides any local write that slipped in. */
+- (void)applyKeysLocked:(GB_gameboy_t *)gb
+{
+    if (_clientFD >= 0) {
+        GB_set_use_faux_analog_inputs(gb, 0, false);
+        GB_set_key_mask(gb, (GB_key_mask_t)_keyMask);
+    }
+    else if (_releaseKeys) {
+        GB_set_key_mask(gb, 0);
+        _releaseKeys = false;
     }
 }
 
@@ -348,12 +428,28 @@ static bool parse_decimal(NSString *string, unsigned min, unsigned max, unsigned
     return true;
 }
 
+static NSString *hex_reply(const uint8_t *bytes, unsigned length)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char *buffer = malloc(3 + length * 2 + 1);
+    memcpy(buffer, "OK ", 3);
+    for (unsigned i = 0; i < length; i++) {
+        buffer[3 + i * 2] = digits[bytes[i] >> 4];
+        buffer[3 + i * 2 + 1] = digits[bytes[i] & 0xF];
+    }
+    buffer[3 + length * 2] = 0;
+    NSString *ret = @(buffer);
+    free(buffer);
+    return ret;
+}
+
 - (NSString *)frameReplyLocked
 {
     return [NSString stringWithFormat:@"OK %llu", _frames];
 }
 
-- (NSString *)replyForLineLocked:(NSString *)line
+/* Returns nil when the reply is deferred (WAIT). */
+- (NSString *)replyForLineLocked:(NSString *)line gb:(GB_gameboy_t *)gb
 {
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
     NSString *command = words.firstObject;
@@ -393,11 +489,14 @@ static bool parse_decimal(NSString *string, unsigned min, unsigned max, unsigned
     if ([command isEqualToString:@"WAIT"] || [command isEqualToString:@"STEP"]) {
         unsigned n;
         if (argc != 1 || !parse_decimal(words[1], 1, 1000000, &n)) return @"ERR bad argument";
-        if (!_loopLive) return @"ERR not running";
+        if (!gb) return @"ERR not running";
         bool isWait = [command isEqualToString:@"WAIT"];
         if (isWait && _remotePaused) return @"ERR paused";
         if (!isWait && !_remotePaused) return @"ERR not paused";
-        return @"ERR not running"; // Frame counting lands in step 2
+        if (!isWait) return @"ERR not running"; // STEP lands in step 3, with the pause
+        _waiting = true;
+        _waitRemaining = n;
+        return nil;
     }
     if ([command isEqualToString:@"READ"]) {
         unsigned address, length;
@@ -407,20 +506,44 @@ static bool parse_decimal(NSString *string, unsigned min, unsigned max, unsigned
             address + length > 0x10000) {
             return @"ERR bad argument";
         }
-        return @"ERR not running"; // Memory access lands in step 2
+        if (!gb) return @"ERR not running";
+        uint8_t bytes[MAX_READ_LENGTH];
+        for (unsigned i = 0; i < length; i++) {
+            bytes[i] = GB_safe_read_memory(gb, address + i);
+        }
+        return hex_reply(bytes, length);
     }
     if ([command isEqualToString:@"READ_DIRECT"]) {
+        static const struct {
+            const char *name;
+            GB_direct_access_t access;
+        } regions[] = {
+            {"cart_ram", GB_DIRECT_ACCESS_CART_RAM},
+            {"wram", GB_DIRECT_ACCESS_RAM},
+            {"vram", GB_DIRECT_ACCESS_VRAM},
+            {"hram", GB_DIRECT_ACCESS_HRAM},
+            {"oam", GB_DIRECT_ACCESS_OAM},
+        };
         unsigned offset, length;
-        if (argc != 3 ||
-            ![@[@"cart_ram", @"wram", @"vram", @"hram", @"oam"] containsObject:words[1]] ||
+        int region = -1;
+        if (argc == 3) {
+            for (unsigned i = 0; i < sizeof(regions) / sizeof(regions[0]); i++) {
+                if (strcmp(words[1].UTF8String, regions[i].name) == 0) {
+                    region = i;
+                }
+            }
+        }
+        if (region < 0 ||
             !parse_hex(words[2], 0xFFFFFF, &offset) ||
             !parse_decimal(words[3], 1, MAX_READ_LENGTH, &length)) {
             return @"ERR bad argument";
         }
-        /* Only the syntax is checked here. The region's real size comes from
-           GB_get_direct_access, so offset + length must be bounded against it at
-           execution time (step 2), before any byte is read. */
-        return @"ERR not running"; // Memory access lands in step 2
+        if (!gb) return @"ERR not running";
+        size_t size = 0;
+        const uint8_t *data = GB_get_direct_access(gb, regions[region].access, &size, NULL);
+        // D6: bounded by the region's real size, which varies with the model and cartridge
+        if (!data || offset >= size || length > size - offset) return @"ERR bad argument";
+        return hex_reply(data + offset, length);
     }
 
     if ([@[@"HELLO", @"FRAME", @"PAUSE", @"RESUME", @"BYE"] containsObject:command]) {

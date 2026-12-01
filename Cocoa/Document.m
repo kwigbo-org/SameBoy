@@ -375,6 +375,8 @@ static void debuggerReloadCallback(GB_gameboy_t *gb)
 
 - (void)vblankWithType:(GB_vblank_type_t)type
 {
+    [_remoteControl vblank]; // Every vblank type counts as a frame
+
     if (type == GB_VBLANK_TYPE_SKIPPED_FRAME) {
         double frameUsage = GB_debugger_get_frame_cpu_usage(&_gb);
         [_cpuView addSample:frameUsage];
@@ -566,6 +568,8 @@ static unsigned *multiplication_table_for_frequency(unsigned frequency)
         [_slave postRun];
     }
     else {
+        GBRemoteControl *remoteControl = _remoteControl;
+        [remoteControl runLoopStarted:&_gb];
         while (_running) {
             if (_rewind) {
                 _rewind = false;
@@ -577,11 +581,13 @@ static unsigned *multiplication_table_for_frequency(unsigned frequency)
             else {
                 GB_run(&_gb);
             }
+            [remoteControl frameBoundary:&_gb];
             if (unlikely(_pendingAtomicBlock)) {
                 _pendingAtomicBlock();
                 _pendingAtomicBlock = nil;
             }
         }
+        [remoteControl runLoopStopped];
     }
     [self postRun];
     _stopping = false;
@@ -1069,6 +1075,13 @@ again:;
     else {
         if (!self.gbsPlayerView) {
             _remoteControl = [GBRemoteControl remoteControlIfEnabled];
+            __weak Document *weakSelf = self;
+            _remoteControl.connectionChanged = ^{
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    // D12: the title shows " (remote)" while a client is connected
+                    [weakSelf.windowControllers makeObjectsPerformSelector:@selector(synchronizeWindowTitleWithDocumentName)];
+                });
+            };
         }
         [self reset:nil];
     }
@@ -1149,7 +1162,20 @@ again:;
     self.memoryBankItem.enabled = false;
 }
 
-- (NSString *)windowNibName 
+- (bool)remoteControlConnected
+{
+    return _remoteControl.clientConnected;
+}
+
+- (NSString *)displayName
+{
+    if (_remoteControl.clientConnected) {
+        return [[super displayName] stringByAppendingString:@" (remote)"];
+    }
+    return [super displayName];
+}
+
+- (NSString *)windowNibName
 {
     // Override returning the nib file name of the document
     // If you need to use a subclass of NSWindowController or if your document supports multiple NSWindowControllers, you should remove this method and override -makeWindowControllers instead.
@@ -1404,13 +1430,13 @@ static bool is_path_writeable(const char *path)
 - (void)close
 {
     [_remoteControl close];
-    _remoteControl = nil;
     [self disconnectLinkCable];
     if (!self.gbsPlayerView) {
         [[NSUserDefaults standardUserDefaults] setInteger:self.mainWindow.frame.size.width forKey:@"LastWindowWidth"];
         [[NSUserDefaults standardUserDefaults] setInteger:self.mainWindow.frame.size.height forKey:@"LastWindowHeight"];
     }
     [self stop];
+    _remoteControl = nil; // Only after -stop, since the emulation thread's vblank callback uses it
     [_consoleOutputLock lock];
     [_consoleOutputTimer invalidate];
     [_consoleOutputLock unlock];

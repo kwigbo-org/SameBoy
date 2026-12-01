@@ -67,7 +67,7 @@ hex without `0x`. Lengths (`len`), frame counts and `n` are decimal. So
 |---|---|---|
 | `HELLO` | `OK sameboy-remote 1` | Protocol name and version (D14). Required as the first line (D3). |
 | `FRAME` | `OK <frames> running\|paused\|stopped` | Frames since the document opened (every vblank, D5), and the run state (D11). |
-| `KEYS <mask>` | `OK` | Hold this mask for every frame from the next one on, including the first frame of a `STEP` (D7). Bit i = `GB_key_t` i: 0 Right, 1 Left, 2 Up, 3 Down, 4 A, 5 B, 6 Select, 7 Start. `KEYS 0` releases all. |
+| `KEYS <mask>` | `OK` | Hold this mask for every frame from the next one on, including the first frame of a `STEP` (D7). Bit i = `GB_key_t` i: 0 Right, 1 Left, 2 Up, 3 Down, 4 A, 5 B, 6 Select, 7 Start. `KEYS 0` releases all. The core refuses two opposing directions at once (`Core/joypad.c`), so a mask with both Left and Right, or both Up and Down, reads as Right or Up respectively. |
 | `WAIT <n>` | `OK <frames>` | Reply after n more frames have run (n ≥ 1). It blocks later commands until it replies (D4). Not while remote-paused: `ERR paused` (use `STEP`). |
 | `READ <addr> <len>` | `OK <hex bytes>` | `GB_safe_read_memory` for addr…addr+len−1, all at the same frame boundary. 1 ≤ len ≤ 4096, no wrap past `FFFF`. Separate `READ`s while running may come from different frames; for a consistent snapshot across reads, `PAUSE` first (D8). |
 | `READ_DIRECT <region> <offset> <len>` | `OK <hex bytes>` | `cart_ram`, `wram`, `vram`, `hram` or `oam` (D6); offset and length bounded by the region's size; 1 ≤ len ≤ 4096. |
@@ -270,3 +270,53 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
   reopened document, `127.0.0.1:8765` was listening and answered `HELLO` /
   `FRAME` / `BYE` with `OK sameboy-remote 1` / `OK 0 stopped` / `OK`. The
   port follows the open document per D9.
+- 2026-12-01: **Step 2 landed** (frame boundary, `READ`, `READ_DIRECT`,
+  `KEYS`, `WAIT`, the input guard, the title).
+  - `-[Document run]`'s single-core branch calls `runLoopStarted:`, then
+    `frameBoundary:` after every `GB_run`/rewind, then `runLoopStopped`.
+    `vblankWithType:` calls `vblank` before its `SKIPPED_FRAME` return.
+  - `WAIT` blocks the queue until it completes (D4). A pending `WAIT`
+    replies `ERR not running` when the loop exits.
+  - The mask is applied with `GB_set_key_mask` at every drain while a
+    client is connected (D7). A disconnect clears it at the next drain.
+  - `READ_DIRECT` is bounded by `GB_get_direct_access`'s real size.
+  - GBView's game-input paths are guarded on `remoteControlConnected`, a
+    lock-free atomic:
+    - keyboard keys and rapid fire;
+    - controller buttons and rapid fire;
+    - the `-flip` rapid-fire loop;
+    - mouse-control A;
+    - one more than D7 lists, the controller's faux-analog d-pad
+      (`GB_set_faux_analog_inputs` in `movedAxes2D:`).
+
+    The remote also turns `use_faux_analog` off for player 0 while it
+    holds the keypad.
+  - The title shows " (remote)" via a `displayName` override, refreshed on
+    connect and disconnect.
+  - `_remoteControl` is now cleared only after `-stop` in `-close`, so the
+    emulation thread never sees it change.
+  - Not yet in this step: `PAUSE` sets the flag and `FRAME` reports
+    `paused`, but the loop doesn't stop until Step 3. `STEP` replies
+    `ERR not running` until then.
+  - Validation: `make cocoa` builds clean. The app was launched with
+    `-GBRemoteControlPort 8766` and `joyprobe.gb`, a test ROM that
+    latches both joypad nibbles into `C000`/`C001` each frame. A stdlib
+    client checked these, all passing:
+    - `FRAME` reads `running` and rises 60.0/s;
+    - `READ C000 16` equals `READ_DIRECT wram 0 16`, and `READ FF80 127`
+      equals `READ_DIRECT hram 0 127`;
+    - `READ_DIRECT` rejects `hram 7F 1`, `hram 7E 2`, `oam 0 161` and
+      `cart_ram` on a cartridge without RAM, and accepts `oam 0 160`;
+    - `READ 0134 8` returns the header title;
+    - `KEYS` 0/80/10/01/F0/05 read back as nothing/Start/A/Right/all four
+      buttons/Right+Up;
+    - `KEYS FF` reads back as Right+Up plus all buttons, the core's
+      opposing-direction rule;
+    - `WAIT 30` + `FRAME` reply in order, 30–31 frames after the prior
+      `FRAME` (the `WAIT` starts at the next boundary);
+    - after `BYE` with Start held, followed by an HTTP `POST … KEYS 80`, a
+      new client reads Start released.
+  - **Still owed (operator, by hand):** while a client is connected, the
+    keyboard, controller and mouse do nothing and the title shows
+    " (remote)"; after disconnect both come back. `FRAME` rises faster in
+    turbo.
