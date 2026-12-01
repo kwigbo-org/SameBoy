@@ -123,7 +123,7 @@ the Mac, use *Downstream commitments* or route via the operator.
 - **`Package.swift`'s target path stays `"Core"`.** Widening it back to `"."`
   reintroduces the resource-scan bug above.
 - **`GB_VERSION` in `Package.swift` is a literal pinned to `version.mk`**
-  (currently 1.0.3). Re-sync it on upstream version bumps.
+  (currently 1.0.5). Re-sync it on upstream version bumps.
 - SPM-visible releases get `v*.*.*-spm` tags so consumers can re-pin.
 - Consumers must wire `GB_set_rgb_encode_callback` **and**
   `GB_set_pixels_output` before the first `GB_run_frame`; the core calls the

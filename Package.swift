@@ -47,7 +47,7 @@ let package = Package(
                 .define("GB_INTERNAL"),
                 .define("GB_DISABLE_DEBUGGER"),
                 // Keep in sync with version.mk
-                .define("GB_VERSION", to: "\"1.0.3\""),
+                .define("GB_VERSION", to: "\"1.0.5\""),
                 .define("_GNU_SOURCE"),
                 .define("_USE_MATH_DEFINES"),
                 .headerSearchPath("."),
