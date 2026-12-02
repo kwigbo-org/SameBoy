@@ -43,8 +43,9 @@ Two notes on these checks:
 - **Opposing directions.** The core refuses opposing directions
   (`Core/joypad.c`), so `KEYS FF` reads back as Right+Up plus all four
   buttons. The checks expect that.
-- **Frame rate.** Under heavy host load, the 60 fps rate check can dip.
-  The `WAIT` latency check counts frames instead, so it doesn't.
+- **Frame rate.** Under heavy host load, the 60 fps rate can dip. That
+  check prints `WARN` and doesn't fail the run. The `WAIT` checks count
+  frames instead, so they don't depend on load.
 
 ## By-hand helpers
 
