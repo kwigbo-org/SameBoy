@@ -1,8 +1,8 @@
 # TAD — function-cycle profiling mode for `sameboy_tester`
 
-**Status:** draft, pending review.
+**Status:** shipped. Steps 1 and 4 merged with #10 (2026-08-05). Step 2's worst-case fixture measurement rode with the SDK's step 3, which landed in the SDK's Swift port (see the Progress log, 2026-12-02).
 **Requested by:** kwigbo-gb-sdk engine lane (SONG_FORMAT arc, that TAD's D11).
-**Implementation host:** Linux box — needs `make tester` and the SDK harness.
+**Implementation host:** Linux box at the time (2026-08), for `make tester` and the SDK harness. Since 2026-12 both work on the Mac as well; see CLAUDE.md.
 See [`../CLAUDE.md`](../CLAUDE.md) for the two-host split.
 **Drafted on:** the operator's Mac, 2026-08-05.
 
@@ -79,8 +79,9 @@ divergence self-explaining rather than mysterious.
 
 - **GameBoy Dev lane** — step 3 (pytest golden + `song_cost.py` `PROFILES`) in
   the consumer repo, referencing this TAD once merged.
-- **SameBoy Manager (Linux box)** — steps 1, 2, 4. These cannot be done from
-  the Mac lane: `make tester` and the SDK harness both live on the Linux box.
+- **SameBoy Manager (Linux box)** — steps 1, 2, 4. *Done:* steps 1 and 4 shipped
+  with #10, and step 2 rode with the SDK's step 3. (At the time these couldn't be
+  done from the Mac lane; since 2026-12 `make tester` and the SDK both work on the Mac.)
 - **Manager lane** — *resolved before merge:* the draft flagged that
   `agent-server-manager` didn't yet reflect this fork's two-host shape; as of
   2026-08-05 (verified during PR #10 review round 1) Manager's lane table
@@ -172,3 +173,16 @@ divergence self-explaining rather than mysterious.
   exits 1 from the parent; this also fixes the same latent flaw in the
   pre-existing `--trace-out` check. Verified: both rejections exit 1;
   normal-run CSV byte-identical.
+- 2026-12-02 — Doc pass. The status was still "draft, pending review"; it now
+  reads shipped.
+  - **The consumer side has landed.** The SDK's step 3 is in its Swift port
+    (kwigbo-gb-sdk #577, "the render, audio and profile tests in Swift",
+    2026-10-12), with the Python retired in #578:
+    - `Tests/HarnessTests/HarnessTools.swift` runs `sameboy_tester --profile
+      <symbol> --profile-out … --sym …`;
+    - `Sources/KwigboTools/SongCost.swift` holds the budget `profiles`
+      measured on this mode.
+  - Step 3's original wording (pytest golden, `codegen/song_cost.py`
+    `PROFILES`) is the pre-port design.
+  - The host claims are updated: `make tester` and the SDK harness now both
+    run on the Mac.

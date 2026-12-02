@@ -1,0 +1,56 @@
+# Remote-control port: test tooling
+
+Tools for the Cocoa app's remote-control port. The protocol and its
+decisions are in [`docs/tads/remote-control.md`](../../docs/tads/remote-control.md).
+All of these use only the Python standard library.
+
+## The probe ROM
+
+`joyprobe.asm` is a tiny DMG test ROM. Every frame it:
+
+- latches the joypad just after vblank: the d-pad nibble at `C000`, the
+  button nibble at `C001` (a 0 bit means pressed);
+- counts frames at `C002`;
+- latches the joypad again late in the frame, at LY 100: `C010` and `C011`.
+
+The checks use it to see the remote's `KEYS` from inside a game, frame by
+frame. Build it with RGBDS (1.0 or later):
+
+```sh
+rgbasm -o joyprobe.o joyprobe.asm
+rgblink -o joyprobe.gb joyprobe.o
+rgbfix -v -p 0 -t JOYPROBE joyprobe.gb
+```
+
+## Automated checks
+
+First launch the app on the probe ROM, with the port on. The launch argument
+sets the port for that launch only and isn't saved:
+
+```sh
+build/bin/SameBoy.app/Contents/MacOS/SameBoy joyprobe.gb -GBRemoteControlPort 8766
+```
+
+Then run either check:
+
+| Script | Covers | Exit status |
+|---|---|---|
+| `check_frames_reads_keys.py <port>` | TAD Step 2: `FRAME` rate, `READ` against `READ_DIRECT`, region bounds, `KEYS` as the game sees them, `WAIT` ordering and latency, `BYE` releasing keys, HTTP requests ignored | 0 when every check passes |
+| `check_pause_step.py <port>` | TAD Step 3: `PAUSE` holding the game, exact `STEP n`, `KEYS` landing on a `STEP`'s first frame (including the vblank-time read), disconnecting while paused resumes the game | 0 when every check passes |
+
+Two notes on these checks:
+
+- **Opposing directions.** The core refuses opposing directions
+  (`Core/joypad.c`), so `KEYS FF` reads back as Right+Up plus all four
+  buttons. The checks expect that.
+- **Frame rate.** Under heavy host load, the 60 fps rate check can dip.
+  The `WAIT` latency check counts frames instead, so it doesn't.
+
+## By-hand helpers
+
+These need you at the app, so there's no pass/fail:
+
+| Script | Use |
+|---|---|
+| `remote_hold.py [port] [seconds]` | Holds a client connected and prints `FRAME` once a second. Use it to check that the title shows " (remote)", that local input does nothing, and that turbo raises the frame rate. Also use it for the debugger and link-cable `stopped` checks: those need the game running, not remote-paused. |
+| `remote_pause.py [port] [seconds]` | Remote-pauses the game and prints `FRAME` and a `READ` twice a second. Use it to check that menus and save states still work, that a screenshot, menu pause or Reset keeps the client connected, and that closing or quitting while paused exits cleanly. |
