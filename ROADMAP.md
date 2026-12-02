@@ -2,6 +2,8 @@
 
 Fork-specific work tracked here. Upstream sync flows through periodic `Branch sync` merges (see git log); items below should not regress on sync.
 
+> **2026-12-02: the SDK harness is Swift now.** kwigbo-gb-sdk ported it from Python to Swift and retired the Python (kwigbo-gb-sdk #578, 2026-10-12). The harness is now `Tests/HarnessTests/Harness.swift`, `HarnessEnv.swift` and `HarnessTools.swift`, run with `KWIGBO_HARNESS=1`. It still drives `sameboy_tester` through its CLI flags, so Phase 1's Tester-flag items are unaffected. References below to `harness.py`, pytest or Python are the pre-port design. Phase 3's mechanism (a Python `ctypes` harness over `libsameboy`) needs re-deciding with the SDK lane. A Swift harness could link the core directly, for example through this fork's `SameBoyCore` SPM package.
+
 ---
 
 ## Vision — full headless debugging for the SDK

@@ -4,6 +4,12 @@ Snapshot of this fork's `libsameboy.{so,a,o,dylib,dll}` build target — what it
 
 **Last verified**: 2026-05-17 against `develop` @ `2801179`.
 
+> **Stale as of 2026-12-02.**
+>
+> - **Not refreshed since two upstream syncs:** `8355996` (`213a12c`) and `2764e24` (`ea667ad`, core 1.0.5). The refresh this doc asks for is owed.
+> - **The consumer it describes has changed:** the kwigbo-gb-sdk harness is Swift now (kwigbo-gb-sdk #578), not Python, so the `ctypes` consumption sketched here is the pre-port design. See the note at the top of [ROADMAP.md](ROADMAP.md).
+> - **Prereqs were verified on Linux:** `make lib` is still unverified on the Mac.
+
 This doc is a re-runnable substrate audit, not a forward-looking plan. Refresh after every "Branch sync" upstream merge; flag drift to the operator.
 
 ---
