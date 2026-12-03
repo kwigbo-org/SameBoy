@@ -1,6 +1,6 @@
 # TAD — a watch-only connection for the remote-control port (Cocoa)
 
-**Status:** proposed (2026-12-03), PR #21. Gates: the panel, RoS-Map's
+**Status:** Steps 0–2 complete (2026-12-03), PR #21; awaiting merge. Gates: the panel, RoS-Map's
 consumer review and the operator's go.
 **Extends:** [`remote-control.md`](remote-control.md), the port's shipped
 TAD (#14, `108a84c`). That TAD is frozen as the record of revisions 1–3, so
@@ -189,3 +189,18 @@ touched.
     flicker.
 
   Step 2, RoS-Map's consumer check, is next.
+- 2026-12-03: **Step 2 complete. RoS-Map STATUS:CLEAN at `39ce963`**
+  (consumer comment on #21).
+  - `tools/brain/record.py` watched the operator play Metroid II from the
+    F:0,4 save to A:0,8 and back: 16,112 frames, with the operator's own
+    controller live throughout.
+  - The `WAIT` frame numbers ran 437–16549 with no gap.
+  - All 104 ground A presses in `$FF80`/`$FF81` started a jump on the same
+    frame.
+  - Each frame's six `READ`s agreed with each other.
+  - Two operator notes, outside this TAD:
+    - Already-open documents don't claim a port that frees up; per D9, only
+      a newly opened one does. So a restored extra window can hold the
+      port.
+    - A watcher should tell a closed port (the document closed or
+      reloaded) from one that refuses `HELLO watch`.
