@@ -177,3 +177,15 @@ touched.
       `check_pause_step.py`) pass unchanged.
     - New by-hand helper: `Misc/remote_control/remote_watch.py`.
   - **Still owed (operator, by hand):** checks 7–9.
+- 2026-12-03: **Step 1 complete.** The operator ran checks 7–9 by hand
+  with `remote_watch.py` against `joyprobe.gb` on the `07f4aa9` build:
+  - **7:** the title showed " (watched)" and cleared after. Every button
+    and direction, keyboard and controller, reached the game while
+    watched.
+  - **8:** held A read a steady `A` for six straight rounds of 30 frames,
+    and B, Start and Up likewise.
+  - **9:** with `--reconnect`, a held Right read `Right` through 19
+    consecutive watcher disconnects and reconnects, with no release and no
+    flicker.
+
+  Step 2, RoS-Map's consumer check, is next.
