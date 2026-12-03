@@ -1,12 +1,16 @@
 # TAD — a remote-control port for the SameBoy app (Cocoa)
 
-**Status:** shipped. It merged to `develop` in #14 (`108a84c`, 2026-12-01),
-with every step and consumer gate passed (see the Progress log). One item
-is open: D7's known limit on in-progress key bounces. It closes once the
-core change staged in review-only #17 is submitted to and accepted by
-`LIJI32/SameBoy`, and an upstream sync brings it to `develop`. This is revision 3:
-revision 2 by the RoS-Map lane, with the SameBoy lane's round-2 review
-(R1, R2, C1–C4) folded in.
+**Status:** revision 4 proposed (2026-12-03): a watch-only connection
+(D16–D19, Steps 5–6), requested by RoS-Map so the agent can read memory
+while the operator plays. Gated like revision 3: the panel, RoS-Map's
+consumer review and the operator's go. Revisions 1–3 shipped: they merged
+to `develop` in #14 (`108a84c`, 2026-12-01), with every step and consumer
+gate passed (see the Progress log). One item from them is open: D7's known
+limit on in-progress key bounces. It closes once the core change staged in
+review-only #17 is submitted to and accepted by `LIJI32/SameBoy`, and an
+upstream sync brings it to `develop`. Revision 3 was revision 2 by the
+RoS-Map lane, with the SameBoy lane's round-2 review (R1, R2, C1–C4)
+folded in.
 **Requested by:** RoS-Map lane (`kwigbo-org/RoS-Map`), for its game server:
 an agent plays Metroid II with the buttons alone while the operator watches
 it in the SameBoy app.
@@ -59,6 +63,10 @@ anything else impossible rather than merely discouraged.
 | D13 | **The app's turbo and speed settings apply as usual.** | Skipped turbo frames are counted (D5), so `FRAME` and `WAIT` stay right at any speed. |
 | D14 | **The protocol carries a version, starting at `1`, returned by `HELLO`.** | It lets a client refuse a port it doesn't understand, and lets the protocol grow (a screen command, say) without breaking anyone. |
 | D15 | **It ships on `develop` via `next`, not on a feature branch from `master`.** | It's a kwigbo feature with no upstream story for now. |
+| D16 | **Revision 4: a connection is either *controlling* or *watch-only*, fixed by its first line.** `HELLO` opens a controlling connection, exactly as in revisions 1–3. `HELLO watch` opens a watch-only one. A watcher may send `HELLO`, `FRAME`, `WAIT`, `READ`, `READ_DIRECT` and `BYE`. `KEYS`, `PAUSE`, `RESUME` and `STEP` reply `ERR watch only` and change nothing (arguments aren't checked). The mode can't change: a later `HELLO` in the other form replies `ERR bad argument`. D3 is unchanged: one connection at a time, of either kind, so a watcher and a controller never run together, and the second gets `ERR busy`. | RoS-Map wants to record the operator's play frame by frame, to learn the jumps the agent keeps missing. Today any connection takes the keypad (D7), so even a reader takes the operator's controller away. Reconnecting briefly doesn't work either, because each connect holds the keys released for at least a frame. Fixing the mode in the first line means a watcher can never take the controls, even by mistake. RoS-Map's recorder refuses a port that doesn't accept `HELLO watch`. |
+| D17 | **D7's keypad ownership applies only to a controlling connection, and starts at its `HELLO`, not at `accept()`.** For a watcher, GBView's input paths stay live (keyboard, controller, faux analog, rapid fire, mouse). The mask is never applied, faux analog is left alone, and bounce emulation stays as the user set it. A watcher's disconnect touches nothing: no release, no bounce toggle, no flicker in a held key. A connection that hasn't sent its first line holds nothing either, so the keypad moves a step later than in revision 3 (accept → `HELLO`). This doesn't change what a controlling client sees: the mask still takes effect from the next frame boundary after `KEYS` (D7). Implementation note: `acceptClient` must stop clearing the pending "release keys" flag. If a controller disconnects while emulation is stopped and a watcher connects before the next drain, clearing it would leave the controller's mask applied and bounce emulation off for the whole watch session. | The operator plays normally while being watched, which is the point. Taking the keypad at `HELLO` is what lets one listener serve both kinds of client, since the kind is known only then. It also means a cross-protocol request (D3) never takes the keypad, even for an instant. |
+| D18 | **Indicator:** the title shows " (watched)" for a watch-only connection and " (remote)" for a controlling one (D12), from the `HELLO`. | The operator can tell at a glance whether the keyboard is theirs. |
+| D19 | **Versions:** plain `HELLO` still replies `OK sameboy-remote 1`. `HELLO watch` replies `OK sameboy-remote 2 watch`. A revision-3 port closes a `HELLO watch` connection with no reply (D3), which a client reads as "no watch mode". **No `WATCH` subscription for now** (proposed; operator's call). A watcher pipelines `WAIT 1` + `READ` pairs instead (see "Watching every frame" below), which samples every frame with no new command. | RoS-Map's client compares the plain reply to `OK sameboy-remote 1` exactly, so it can't change without breaking the shipped consumer. Version 2 names the surface a watcher gets. A subscription would add the protocol's only unsolicited line, against D4's one reply per command, and would add a new output-rate limit, for something the existing commands already do. It can come later as version 3 if pipelining proves not enough. |
 
 ## Proposed design surface
 
@@ -100,6 +108,45 @@ A short exchange, to show the shape (frame numbers illustrative):
 < OK
 > RESUME
 < OK 1215
+```
+
+### Revision 4: watch-only connections
+
+| Command | Watcher's reply |
+|---|---|
+| `HELLO watch` (first line) | `OK sameboy-remote 2 watch` (D19) |
+| `HELLO watch` (later) | `OK sameboy-remote 2 watch`; plain `HELLO` replies `ERR bad argument` (D16) |
+| `FRAME`, `WAIT`, `READ`, `READ_DIRECT`, `BYE` | As for a controlling client. `FRAME` never reports `paused`, since a watcher can't pause. |
+| `KEYS`, `PAUSE`, `RESUME`, `STEP` | `ERR watch only`, nothing changed (D16) |
+
+On a controlling connection, `HELLO watch` after the first line replies
+`ERR bad argument`.
+
+**Watching every frame.** `WAIT n` counts from the boundary at which it's
+dequeued (D4), and a `WAIT` that completes lets the commands behind it run
+at that same boundary. So with pipelined pairs (`WAIT 1`, `READ …`,
+`WAIT 1`, `READ …`, …) each `READ` runs at a frame boundary and the next
+`WAIT 1` ends at the very next one, as long as the queue never runs dry. A
+lock-step client, by contrast, sees about every other frame, because its
+next `WAIT 1` arrives after the boundary it was meant to catch. The
+watcher should keep a few dozen pairs in flight and top them up as the
+replies arrive. Each `WAIT` reply carries the frame number its `READ`s
+belong to, so a gap would show. Step 5 check 6 proves this. D10 still
+applies: if the operator pauses, the whole pipeline answers
+`ERR not running` (the `WAIT`s and the `READ`s), and the watcher refills
+it once `FRAME` reports `running` again.
+
+```
+> HELLO watch
+< OK sameboy-remote 2 watch
+> WAIT 1
+> READ FF80 2
+> WAIT 1
+> READ FF80 2
+< OK 5001
+< OK 1000
+< OK 5002
+< OK 1010
 ```
 
 The run loop, single-core branch only, in outline. This is a sketch for
@@ -146,6 +193,8 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
 | 2 | Mac | The frame boundary in `-run`: frame count, `READ`, `READ_DIRECT`, `KEYS` via `GB_set_key_mask`, `WAIT`; the GBView input guard; the title (D4–D7, D12). | A stdlib Python client in the fork (`Misc/remote_control/check_frames_reads_keys.py`, added after the merge; see the 2026-12-02 log entry) checks six things against a running ROM. **1)** `FRAME` rises by about 60 per second at normal speed and faster in turbo. **2)** `READ` of a WRAM address matches the debugger console's examine command. **3)** `KEYS 80` (Start) for a few frames visibly presses Start in a game. **4)** While connected, keyboard, controller, rapid-fire and mouse-control (left click as A) input do nothing, and the title shows " (remote)". **5)** On disconnect, the keyboard works and the title is restored. **6)** Pipelined `WAIT 30` + `FRAME` replies in order, the `FRAME` reply following the `WAIT` reply. | Revert. |
 | 3 | Mac | Remote pause and step in `-run`, D10's "not running" rules and single reply owner, and the linked rule (D7, D8, D10, D11). | **1)** While remote-paused, `FRAME` doesn't change over 5 s, and the battery-save timer, menu reset, save state and window resizing all keep working, with no beachball. **2)** `STEP 10` advances exactly 10. **3)** `KEYS 10; STEP 1; KEYS 0; STEP 1` from a pause: the game's joypad read shows A on exactly the first stepped frame, not the second. **4)** A screenshot, a menu pause and resume, and a reset each leave the client connected; a remote pause survives each of them. **5)** During a menu pause or a debugger break, `READ` and a pending `WAIT` reply `ERR not running` within about 100 ms, and replies stay in order. **6)** Connecting a link cable to the holder: `FRAME` reports `stopped` and `READ` replies `ERR not running` until the cable is disconnected, then both work again. **7)** Closing the window, or quitting the app, while remote-paused exits cleanly. **8)** A client disconnecting while remote-paused resumes the game. | Revert. |
 | 4 | Mac (RoS-Map lane) | The consumer check: RoS-Map's `tools/game_server.py` drives Metroid II through the port (Downstream commitments). | RoS-Map reads the Metroid count and Samus's position live from the app, moves her with `KEYS`, and pauses and steps while deciding. It posts STATUS:CLEAN on the PR. | — |
+| 5 | Mac | Revision 4: watch-only connections (D16–D19). In `GBRemoteControl.m`, the connection's mode is set from its first line, and the keypad, the title and `connectionChanged` follow the `HELLO`, not the accept. `Document.m` gets the " (watched)" title. GBView's guard asks "controlled", not "connected". The checks go in `Misc/remote_control/check_watch.py`. Gated on revision 4's Step 0 (the panel, RoS-Map's consumer review and the operator's go) on its own PR. | Automated, against `joyprobe.gb`: **1)** `HELLO watch` replies `OK sameboy-remote 2 watch`, and plain `HELLO` still replies `OK sameboy-remote 1`. **2)** From a watcher, `KEYS 10`, `PAUSE`, `RESUME` and `STEP 1` each reply `ERR watch only`. `FRAME` keeps rising and the probe's latches show no key. **3)** A second connection of either kind gets `ERR busy` while a watcher is connected. **4)** A later `HELLO` in the other form replies `ERR bad argument`, in both modes. **5)** The Step 2 and Step 3 checks still pass unchanged (a controlling client is as before). **6)** 600 frames of pipelined `WAIT 1` + `READ` at normal speed, with no frame number skipped. By hand (operator), with a watcher connected: **7)** the title shows " (watched)", and keyboard, controller, rapid fire and mouse-control A all work. **8)** Holding A, `READ` of the probe's latch shows A on the frames it's held. **9)** Holding a direction while the watcher disconnects, there's no release and no flicker in the probe's latches. | Revert the step's commits; plain `HELLO` behaviour is untouched. |
+| 6 | Mac (RoS-Map lane) | The consumer check for revision 4: `tools/brain/record.py` records the operator playing Metroid II through `HELLO watch`. | The operator plays while it records, and their controller works throughout. The recording's frame numbers have no gaps, and its `$FF80` values match the buttons pressed. RoS-Map posts STATUS:CLEAN on the PR. | — |
 
 ## Client review status
 
@@ -158,6 +207,12 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
   `stopped` (D10, D11).
 - [x] SameBoy lane: implementation-side sign-off. B1, S1 and S2 are
   addressed in revision 2; R1, R2 and C1–C4 are folded into revision 3.
+- [ ] RoS-Map, revision 4 (D16–D19): pending. In particular, does it accept
+  D19's pipelined `WAIT 1` + `READ` in place of the `WATCH` subscription
+  its request listed as nice to have? And does it accept the
+  `HELLO`-time keypad hand-over in D17?
+- [x] SameBoy lane, revision 4: drafted it from RoS-Map's request
+  (`~/Desktop/Agents/Sameboy/REQUEST_remote_watch_mode.md`, 2026-12-03).
 
 ## Downstream commitments
 
@@ -168,6 +223,9 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
   - Sends `HELLO` first.
   - Handles `ERR not running` by waiting and retrying (D10).
   - Records the protocol version it needs.
+  - Revision 4: `tools/brain/record.py` opens with `HELLO watch` and
+    refuses a port without it (D19). It keeps its `WAIT 1` + `READ`
+    pipeline full and refills it after `ERR not running`. It runs Step 6.
 - **Upstream (SameBoy lane):** #17 makes `GB_set_emulate_joypad_bouncing(gb,
   false)` cancel pending bounces, which closes D7's known limit. It's
   review-only against `master` and goes to `LIJI32/SameBoy` once approved.
@@ -517,3 +575,16 @@ change to `Core/`, so the SPM package and the iOS build aren't touched.
     - a README with build and run instructions.
 
     Step 2's row points there now.
+- 2026-12-03: **revision 4 drafted** by the SameBoy lane from RoS-Map's
+  request for a watch-only mode (the operator's go-ahead for the handoff
+  was given to RoS-Map the same day). New: D16 (two connection modes), D17
+  (the keypad belongs only to a controlling connection, from its `HELLO`),
+  D18 (" (watched)") and D19 (versions, and no `WATCH` subscription for
+  now), plus Steps 5–6. D19 rests on reading `executeQueueLocked:`: a
+  completed `WAIT` lets the commands behind it run at the same boundary,
+  so pipelined `WAIT 1` + `READ` pairs see every frame. Step 5 check 6
+  measures it.
+  Measured the same day against the shipped port (`c045046`, a plain
+  `HELLO`, `joyprobe.gb`), keeping 40 pairs of `WAIT 1` + `READ C002 1` in
+  flight: 600 samples in 10.1 s, with no gap in the `WAIT` frame numbers
+  and none in the probe's own frame counter.
