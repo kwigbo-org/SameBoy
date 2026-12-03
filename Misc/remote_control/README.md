@@ -1,7 +1,9 @@
 # Remote-control port: test tooling
 
 Tools for the Cocoa app's remote-control port. The protocol and its
-decisions are in [`docs/tads/remote-control.md`](../../docs/tads/remote-control.md).
+decisions are in [`docs/tads/remote-control.md`](../../docs/tads/remote-control.md),
+and watch-only connections in
+[`docs/tads/remote-watch-mode.md`](../../docs/tads/remote-watch-mode.md).
 All of these use only the Python standard library.
 
 ## The probe ROM
@@ -36,6 +38,7 @@ Then run either check:
 | Script | Covers | Exit status |
 |---|---|---|
 | `check_frames_reads_keys.py <port>` | TAD Step 2: `FRAME` rate, `READ` against `READ_DIRECT`, region bounds, `KEYS` as the game sees them, `WAIT` ordering and latency, `BYE` releasing keys, HTTP requests ignored | 0 when every check passes |
+| `check_watch.py <port>` | Watch-mode TAD Step 1: both greetings, a watcher's refused commands, `ERR busy` for either kind, the fixed mode, 600 pipelined frames with no gap and two `READ`s from the same boundary, a controller's release surviving a watcher connecting at once | 0 when every check passes |
 | `check_pause_step.py <port>` | TAD Step 3: `PAUSE` holding the game, exact `STEP n`, `KEYS` landing on a `STEP`'s first frame (including the vblank-time read), disconnecting while paused resumes the game | 0 when every check passes |
 
 Two notes on these checks:
@@ -49,9 +52,11 @@ Two notes on these checks:
 
 ## By-hand helpers
 
-These need you at the app, so there's no pass/fail:
+These need you at the app, so there's no pass/fail. `remote_hold.py` and
+`remote_pause.py` connect as a controlling client:
 
 | Script | Use |
 |---|---|
 | `remote_hold.py [port] [seconds]` | Holds a client connected and prints `FRAME` once a second. Use it to check that the title shows " (remote)", that local input does nothing, and that turbo raises the frame rate. Also use it for the debugger and link-cable `stopped` checks: those need the game running, not remote-paused. |
+| `remote_watch.py [port] [rounds] [--reconnect]` | Connects watch-only (`HELLO watch`) and prints the keys `joyprobe.gb` saw, 30 frames a round. Use it for the watch-mode by-hand checks: the title shows " (watched)" and your input still works; held A shows on every line; with `--reconnect`, a held direction survives the watcher dropping and reconnecting each round. |
 | `remote_pause.py [port] [seconds]` | Remote-pauses the game and prints `FRAME` and a `READ` twice a second. Use it to check that menus and save states still work, that a screenshot, menu pause or Reset keeps the client connected, and that closing or quitting while paused exits cleanly. |

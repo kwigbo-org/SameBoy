@@ -3,7 +3,8 @@
 
 /* A local, opt-in remote-control port: read memory, hold buttons, count frames,
    pause and step. Off unless the GBRemoteControlPort user default is set.
-   See docs/tads/remote-control.md for the protocol. */
+   See docs/tads/remote-control.md for the protocol, and docs/tads/remote-watch-mode.md
+   for watch-only connections. */
 
 @interface GBRemoteControl : NSObject
 /* Returns nil if the port is disabled, already held by another document, or
@@ -11,9 +12,13 @@
 + (instancetype)remoteControlIfEnabled;
 /* Disconnects the client and frees the port. Safe to call more than once. */
 - (void)close;
-/* True while a client is connected; the remote mask then owns the keypad (D7). */
-@property (readonly) bool clientConnected;
-/* Called on the socket thread whenever a client connects or disconnects. */
+/* True while a controlling client (plain HELLO) is connected; the remote mask then
+   owns the keypad (D7). False before a connection's HELLO and for a watcher. */
+@property (readonly) bool clientControlling;
+/* True while a watch-only client (HELLO watch) is connected; local input stays live. */
+@property (readonly) bool clientWatching;
+/* Called on the socket thread when a connection's HELLO sets its mode, and when a
+   connection that had one disconnects. */
 @property (copy) void (^connectionChanged)(void);
 
 /* Emulation thread only, from the single-core branch of -[Document run] (D5). */

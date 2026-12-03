@@ -365,7 +365,7 @@ static const uint8_t workboy_vk_to_key[] = {
         [self.osdView displayText:@"Slow motion…"];
     }
     
-    for (unsigned i = self.document.remoteControlConnected? 0 : GB_get_player_count(_gb); i--;) {
+    for (unsigned i = self.document.remoteControlled? 0 : GB_get_player_count(_gb); i--;) {
         if (_rapidA[i]) {
             _rapidACount[i]++;
             GB_set_key_state_for_player(_gb, GB_KEY_A, i, !(_rapidACount[i] & 2));
@@ -434,21 +434,21 @@ static const uint8_t workboy_vk_to_key[] = {
                         break;
                         
                     case GBRapidA:
-                        if (self.document.remoteControlConnected) break;
+                        if (self.document.remoteControlled) break;
                         _rapidA[player] = true;
                         _rapidACount[player] = 0;
                         GB_set_key_state_for_player(_gb, GB_KEY_A, player, true);
                         break;
 
                     case GBRapidB:
-                        if (self.document.remoteControlConnected) break;
+                        if (self.document.remoteControlled) break;
                         _rapidB[player] = true;
                         _rapidBCount[player] = 0;
                         GB_set_key_state_for_player(_gb, GB_KEY_B, player, true);
                         break;
 
                     default:
-                        if (self.document.remoteControlConnected) break;
+                        if (self.document.remoteControlled) break;
                         if (self.document.partner) {
                             if (player == 0) {
                                 GB_set_key_state_for_player(_gb, (GB_key_t)button, 0, true);
@@ -529,18 +529,18 @@ static const uint8_t workboy_vk_to_key[] = {
                     
                     case GBRapidA:
                         _rapidA[player] = false;
-                        if (self.document.remoteControlConnected) break;
+                        if (self.document.remoteControlled) break;
                         GB_set_key_state_for_player(_gb, GB_KEY_A, player, false);
                         break;
 
                     case GBRapidB:
                         _rapidB[player] = false;
-                        if (self.document.remoteControlConnected) break;
+                        if (self.document.remoteControlled) break;
                         GB_set_key_state_for_player(_gb, GB_KEY_B, player, false);
                         break;
 
                     default:
-                        if (self.document.remoteControlConnected) break;
+                        if (self.document.remoteControlled) break;
                         if (self.document.partner) {
                             if (player == 0) {
                                 GB_set_key_state_for_player(_gb, (GB_key_t)button, 0, false);
@@ -665,7 +665,7 @@ static const uint8_t workboy_vk_to_key[] = {
     if ([self shouldControllerUseJoystickForMotion:controller] && !self.mouseControlsActive) {
         GB_set_accelerometer_values(_gb, -axes.value.x, -axes.value.y);
     }
-    else if ([defaults boolForKey:@"GBFauxAnalogInputs"] && !self.document.remoteControlConnected) {
+    else if ([defaults boolForKey:@"GBFauxAnalogInputs"] && !self.document.remoteControlled) {
         unsigned playerCount = self.playerCount;
         for (unsigned player = 0; player < playerCount; player++) {
             unsigned effectivePlayer;
@@ -756,7 +756,7 @@ static const uint8_t workboy_vk_to_key[] = {
             usage = GB_inline_const(JOYButtonUsage[], {JOYButtonUsageY, JOYButtonUsageA, JOYButtonUsageB, JOYButtonUsageX})[(usage - JOYButtonUsageGeneric0) & 3];
         }
 
-        if (self.document.remoteControlConnected) {
+        if (self.document.remoteControlled) {
             // The remote-control client owns the keypad; app actions (turbo, rewind) still work
             switch ((unsigned)usage) {
                 case JOYButtonUsageA:
@@ -888,7 +888,7 @@ static const uint8_t workboy_vk_to_key[] = {
 - (void)mouseDown:(NSEvent *)event
 {
     _mouseControlEnabled = true;
-    if (self.mouseControlsActive && !self.document.remoteControlConnected) {
+    if (self.mouseControlsActive && !self.document.remoteControlled) {
         if (event.type == NSEventTypeLeftMouseDown) {
             GB_set_key_state(_gb, GB_KEY_A, true);
         }
@@ -897,7 +897,7 @@ static const uint8_t workboy_vk_to_key[] = {
 
 - (void)mouseUp:(NSEvent *)event
 {
-    if (self.mouseControlsActive && !self.document.remoteControlConnected) {
+    if (self.mouseControlsActive && !self.document.remoteControlled) {
         if (event.type == NSEventTypeLeftMouseUp) {
             GB_set_key_state(_gb, GB_KEY_A, false);
         }
