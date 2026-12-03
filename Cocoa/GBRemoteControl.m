@@ -8,11 +8,19 @@
 #import <errno.h>
 #import <stdatomic.h>
 
-#define PROTOCOL_VERSION 1
+#define PROTOCOL_VERSION 1 // A controlling connection (plain HELLO)
+#define WATCH_PROTOCOL_VERSION 2 // A watch-only connection (HELLO watch, remote-watch-mode.md D19)
 #define POLL_INTERVAL_MS 100 // D10: how often the socket thread checks for a stopped loop
 #define MAX_LINE_LENGTH 256
 #define MAX_READ_LENGTH 4096
 #define MAX_PENDING_OUTPUT (1024 * 1024)
+
+/* A connection's mode is fixed by its first line (remote-watch-mode.md D16). */
+typedef enum {
+    GB_REMOTE_MODE_NONE, // Connected, first line not seen yet: holds nothing (D17)
+    GB_REMOTE_MODE_CONTROL, // HELLO: owns the keypad (D7)
+    GB_REMOTE_MODE_WATCH, // HELLO watch: reads only; local input stays live (D17)
+} GB_remote_mode_t;
 
 /* Only one document may hold the port (D9). Guarded by @synchronized on the class. */
 static __weak GBRemoteControl *portHolder;
@@ -22,14 +30,14 @@ static __weak GBRemoteControl *portHolder;
     NSThread *_thread;
     dispatch_semaphore_t _threadExited;
     atomic_bool _closing;
-    atomic_bool _connected; // Mirrors _clientFD >= 0, readable from any thread without the lock
+    atomic_bool _controlling; // Mirrors _mode == CONTROL, readable from any thread without the lock
+    atomic_bool _watching; // Mirrors _mode == WATCH, likewise
     atomic_bool _holdLoop; // Mirrors _remotePaused && !_waiting, checked before every GB_run
 
     int _listenFD;
     int _clientFD;
     int _wakeFDs[2];
     NSMutableData *_input; // Socket thread only
-    bool _sawHello; // Socket thread only
     bool _frameEnded; // Emulation thread only
 
     /* Everything below is guarded by _lock. Only one owner executes and answers the
@@ -38,6 +46,7 @@ static __weak GBRemoteControl *portHolder;
     NSMutableArray<NSString *> *_queue;
     NSMutableData *_output;
     bool _closeAfterFlush;
+    GB_remote_mode_t _mode; // Written by the socket thread only
     bool _loopLive;
     uint64_t _frames;
     uint8_t _keyMask;
@@ -133,9 +142,14 @@ static __weak GBRemoteControl *portHolder;
     if (_wakeFDs[1] >= 0) close(_wakeFDs[1]);
 }
 
-- (bool)clientConnected
+- (bool)clientControlling
 {
-    return _connected;
+    return _controlling;
+}
+
+- (bool)clientWatching
+{
+    return _watching;
 }
 
 #pragma mark - Emulation thread
@@ -272,18 +286,19 @@ static __weak GBRemoteControl *portHolder;
         return;
     }
 
+    /* The connection holds nothing until its first line sets its mode (D17). A pending
+       _releaseKeys from a previous controller is deliberately left set: if it were
+       cleared here, a watcher connecting before the next drain would leave that
+       controller's mask in the core and bounce emulation off for its whole session. */
     [_lock lock];
     _clientFD = fd;
+    _mode = GB_REMOTE_MODE_NONE;
     _closeAfterFlush = false;
     _keyMask = 0;
-    _releaseKeys = false;
     [_queue removeAllObjects];
     _output.length = 0;
-    _connected = true;
     [_lock unlock];
     _input.length = 0;
-    _sawHello = false;
-    if (self.connectionChanged) self.connectionChanged();
 }
 
 - (void)disconnectClient
@@ -292,20 +307,26 @@ static __weak GBRemoteControl *portHolder;
     [_lock lock];
     close(_clientFD);
     _clientFD = -1;
-    _connected = false;
+    bool hadMode = _mode != GB_REMOTE_MODE_NONE;
+    if (_mode == GB_REMOTE_MODE_CONTROL) {
+        // D7: a controller's disconnect releases every key. A watcher's touches nothing (D17).
+        _releaseKeys = true;
+    }
+    _mode = GB_REMOTE_MODE_NONE;
+    _controlling = false;
+    _watching = false;
     [_queue removeAllObjects];
     _output.length = 0;
     _closeAfterFlush = false;
-    // D7, D8: disconnecting releases every key and resumes the game
     _keyMask = 0;
-    _releaseKeys = true;
+    // D8: disconnecting resumes the game
     _remotePaused = false;
     _waiting = false;
     [self updateHoldLocked];
     [_lock signal];
     [_lock unlock];
     _input.length = 0;
-    if (self.connectionChanged) self.connectionChanged();
+    if (hadMode && self.connectionChanged) self.connectionChanged();
 }
 
 - (void)readClient
@@ -335,14 +356,23 @@ static __weak GBRemoteControl *portHolder;
             [self disconnectClient];
             return;
         }
-        if (!_sawHello) {
-            /* D3: anything but HELLO first closes the connection with no reply and
-               nothing executed, which defeats cross-protocol requests (HTTP, etc.) */
-            if (![line isEqualToString:@"HELLO"]) {
+        if (_mode == GB_REMOTE_MODE_NONE) {
+            /* D3, as amended by remote-watch-mode.md D16: anything but HELLO or
+               HELLO watch first closes the connection with no reply and nothing
+               executed, which defeats cross-protocol requests (HTTP, etc.) */
+            bool watch = [line isEqualToString:@"HELLO watch"];
+            if (!watch && ![line isEqualToString:@"HELLO"]) {
                 [self disconnectClient];
                 return;
             }
-            _sawHello = true;
+            /* The mode, and with it the keypad (D7, D17) and the title (D18), is set
+               here, at the HELLO. A controller's mask applies from the next drain. */
+            [_lock lock];
+            _mode = watch? GB_REMOTE_MODE_WATCH : GB_REMOTE_MODE_CONTROL;
+            _controlling = !watch;
+            _watching = watch;
+            [_lock unlock];
+            if (self.connectionChanged) self.connectionChanged();
         }
         [lines addObject:line];
     }
@@ -422,11 +452,12 @@ static __weak GBRemoteControl *portHolder;
     }
 }
 
-/* D7: while a client is connected the remote mask is the only writer of key state, so
-   it's re-applied at every drain, which also overrides any local write that slipped in. */
+/* D7: while a controlling client is connected the remote mask is the only writer of key
+   state, so it's re-applied at every drain, which also overrides any local write that
+   slipped in. A watcher never touches the keypad (D17). */
 - (void)applyKeysLocked:(GB_gameboy_t *)gb
 {
-    if (_clientFD >= 0) {
+    if (_mode == GB_REMOTE_MODE_CONTROL) {
         /* No switch-bounce emulation while the remote holds the keypad: a changed key
            would otherwise flicker for ~0xFFF cycles, and games that read the joypad in
            their vblank handler would see the previous mask on a STEP's first frame (D7).
@@ -508,8 +539,20 @@ static NSString *hex_reply(const uint8_t *bytes, unsigned length)
     NSString *command = words.firstObject;
     NSUInteger argc = words.count - 1;
 
-    if ([command isEqualToString:@"HELLO"] && argc == 0) {
-        return [NSString stringWithFormat:@"OK sameboy-remote %u", PROTOCOL_VERSION];
+    bool watching = _mode == GB_REMOTE_MODE_WATCH;
+    if ([command isEqualToString:@"HELLO"]) {
+        // The mode can't change after the first line (D16)
+        if (argc == 0 && !watching) {
+            return [NSString stringWithFormat:@"OK sameboy-remote %u", PROTOCOL_VERSION];
+        }
+        if (argc == 1 && [words[1] isEqualToString:@"watch"] && watching) {
+            return [NSString stringWithFormat:@"OK sameboy-remote %u watch", WATCH_PROTOCOL_VERSION];
+        }
+        return @"ERR bad argument";
+    }
+    if (watching && [@[@"KEYS", @"PAUSE", @"RESUME", @"STEP"] containsObject:command]) {
+        // D16: a watcher can't touch the game; arguments aren't checked
+        return @"ERR watch only";
     }
     if ([command isEqualToString:@"FRAME"] && argc == 0) {
         // D11: gb is NULL exactly when the socket thread answers, i.e. when not running (D10)
@@ -606,7 +649,7 @@ static NSString *hex_reply(const uint8_t *bytes, unsigned length)
         return hex_reply(data + offset, length);
     }
 
-    if ([@[@"HELLO", @"FRAME", @"PAUSE", @"RESUME", @"BYE"] containsObject:command]) {
+    if ([@[@"FRAME", @"PAUSE", @"RESUME", @"BYE"] containsObject:command]) {
         return @"ERR bad argument";
     }
     return @"ERR unknown command";

@@ -106,15 +106,15 @@ touched.
 
 ## Client review status
 
-- [ ] RoS-Map (game server lane). It posted STATUS:CLEAN at `f588283`,
-  where this content was drafted as revision 4 inside `remote-control.md`
-  (its review is relayed on #21). It accepted D19's pipelined `WAIT 1` +
-  `READ` in place of a `WATCH` subscription, and D17's keypad hand-over at
-  `HELLO`. Its one ask, that check 6 prove several `READ`s behind one `WAIT`
-  come from the same boundary, is in Step 1 check 6. Since the review, the
-  content has moved here unchanged in substance, and steps 5–6 are now
-  Steps 1–2. It needs a re-confirm at this TAD's HEAD, or the operator's
-  waiver.
+- [x] RoS-Map (game server lane): STATUS:CLEAN at `f588283`, then
+  re-confirmed at `8d22557` after the move into this TAD (both relayed on
+  #21). It accepted:
+  - D19's pipelined `WAIT 1` + `READ` in place of a `WATCH` subscription;
+  - D17's keypad hand-over at `HELLO`;
+  - the move into a new TAD.
+
+  Its one ask, that check 6 prove several `READ`s behind one `WAIT` come
+  from the same boundary, is in Step 1 check 6. It runs Step 2.
 - [x] SameBoy lane: drafted this TAD from RoS-Map's request.
 
 ## Downstream commitments
@@ -152,3 +152,28 @@ touched.
     content moved here, and `remote-control.md` is restored to its merged
     text.
   - Steps 5–6 became Steps 1–2. Nothing else changed in substance.
+- 2026-12-03: panel round 3 at `8d22557`: CLEAN (4 of 4). RoS-Map
+  re-confirmed CLEAN at `8d22557`. Operator go.
+- 2026-12-03: **Step 1 landed.**
+  - `GBRemoteControl.m`:
+    - The connection's mode (none, control or watch) is set by the socket
+      thread from the first line. The title and `connectionChanged` follow
+      it.
+    - `applyKeysLocked:` touches the keypad only in control mode.
+    - A watcher's disconnect sets no release.
+    - `acceptClient` no longer clears a pending release (D17).
+    - The watch-only replies, and the fixed mode.
+  - `Document.m`: " (watched)".
+  - `remoteControlConnected` became `remoteControlled`, and GBView's eleven
+    guards use it.
+  - Validation: `make cocoa` builds clean. The app ran `joyprobe.gb` with
+    `-GBRemoteControlPort 8768`.
+    - `Misc/remote_control/check_watch.py`: 17 of 17 pass, covering checks
+      1–4 and 6. Check 6: 600 frames (188–787) in 10.1 s, no gap, 0
+      counter mismatches. The hand-over also passes: a controller holding
+      A disconnects abruptly, and a watcher that connects at once sees A
+      released.
+    - Check 5: the Step 2 and Step 3 suites (`check_frames_reads_keys.py`,
+      `check_pause_step.py`) pass unchanged.
+    - New by-hand helper: `Misc/remote_control/remote_watch.py`.
+  - **Still owed (operator, by hand):** checks 7–9.

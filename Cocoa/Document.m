@@ -1086,7 +1086,7 @@ again:;
             __weak Document *weakSelf = self;
             _remoteControl.connectionChanged = ^{
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    // D12: the title shows " (remote)" while a client is connected
+                    // D12, D18: the title shows " (remote)" or " (watched)" while a client is connected
                     [weakSelf.windowControllers makeObjectsPerformSelector:@selector(synchronizeWindowTitleWithDocumentName)];
                 });
             };
@@ -1170,15 +1170,18 @@ again:;
     self.memoryBankItem.enabled = false;
 }
 
-- (bool)remoteControlConnected
+- (bool)remoteControlled
 {
-    return _remoteControl.clientConnected;
+    return _remoteControl.clientControlling;
 }
 
 - (NSString *)displayName
 {
-    if (_remoteControl.clientConnected) {
+    if (_remoteControl.clientControlling) {
         return [[super displayName] stringByAppendingString:@" (remote)"];
+    }
+    if (_remoteControl.clientWatching) {
+        return [[super displayName] stringByAppendingString:@" (watched)"];
     }
     return [super displayName];
 }

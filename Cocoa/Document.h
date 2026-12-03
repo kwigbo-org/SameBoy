@@ -59,7 +59,7 @@ enum model {
 @property IBOutlet GBCheatWindowController *cheatWindowController;
 @property (readonly) Document *partner;
 @property (readonly) bool isSlave;
-@property (readonly) bool remoteControlConnected; // A remote-control client owns the keypad
+@property (readonly) bool remoteControlled; // A controlling remote-control client owns the keypad (a watcher doesn't)
 @property IBOutlet NSView *gbsPlayerView;
 @property IBOutlet NSTextField *gbsTitle;
 @property IBOutlet NSTextField *gbsAuthor;
