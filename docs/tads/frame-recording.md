@@ -1,0 +1,122 @@
+# TAD — frame recording for the SameBoy app (Cocoa)
+
+**Status:** proposed (2026-12-11). Gates: the panel, RoS-Map's consumer
+review and the operator's go.
+**Extends:** [`remote-control.md`](remote-control.md) (D1–D15) and
+[`remote-watch-mode.md`](remote-watch-mode.md) (D16–D19). Both have
+shipped and are frozen, so this is a new TAD, per canon's post-merge rule.
+Decisions carry on their numbering from D20. Earlier decisions this TAD
+doesn't amend still hold.
+**Requested by:** RoS-Map lane (`kwigbo-org/RoS-Map`), 2026-12-11, through
+the operator.
+**Implementation host:** the operator's Mac only (`make cocoa`).
+**Placement:** `docs/tads/frame-recording.md`. The code is new files
+`Cocoa/GBFrameRecorder.h/.m`, plus hooks in `Document.m` and
+`GBRemoteControl.m`.
+**Drafted by:** the SameBoy lane, 2026-12-11.
+**Line references** are to `develop` at `a7ee04e`.
+
+## Problem
+
+RoS-Map's agent is about to start a fresh run of Metroid II through the
+port. The operator wants a journal of the run, with short replay clips:
+the stretch of play an entry tells, as real game footage. The agent already
+logs every frame of its play with the port's frame number. So a clip is
+"frames A to B", and what's missing is the picture for those frames.
+
+Two alternatives were considered and rejected:
+
+- **macOS screen capture.**
+  - It needs the Screen Recording permission.
+  - It captures the scaled window and whatever overlaps it.
+  - Its frames don't line up with the emulator's.
+- **Reading VRAM over the port.** That gives the wrong picture: the
+  background, window and sprites would still need composing, the way the
+  PPU does it. It also slows the agent's own per-frame reads.
+
+SameBoy can already record audio (`GB_start_audio_recording`, "Start Audio
+Recording…"). This TAD asks for the picture's equivalent, numbered by the
+frame counter that `FRAME` and `WAIT` report.
+
+## Decisions
+
+| # | Decision | Rationale |
+|---|---|---|
+| D20 | **A frame recorder belongs to the document.** It is a new class, `GBFrameRecorder`, with one recording at a time per document. The port (D28) and the menu (D30) are two ways to control the same recorder. A recording outlives clients: it keeps running while clients disconnect and reconnect, and through an operator pause, a reset or a remote pause. It stops on `RECORD STOP`, on the menu item, when the document closes, or on a write error (D25). | The agent's driver reconnects between sessions, and a recording must not break when it does. The operator records their own play with no client connected. The document already owns the port (D9), and the recorder lives beside it. |
+| D21 | **A recording holds exactly the frames `FRAME` counts, one record each.** Those are the frame boundaries of `-run`'s single-core loop (D5), at any speed, including a `STEP`'s frames. Nothing is recorded while emulation isn't running, which covers a remote pause, a menu pause, the debugger stopped, and a link cable connected (D10's "not running"). Every vblank type that ends a counted frame gives one record:<br>• `NORMAL_FRAME` and `ARTIFICIAL`: a picture.<br>• `LCD_OFF`: a picture of the blank screen the core draws.<br>• `REPEAT` and `SKIPPED_FRAME`: a record marked "same as the previous frame", with no pixels. The core rendered nothing new for these. A `REPEAT` is a frame the screen keeps, and a turbo frame skipped with `SKIPPED_FRAME` isn't rendered at all (`Core/display.c:198-216`).<br>Frames played back while rewinding are recorded too, with a rewind flag. | Frame numbers in the file never skip, so "frames A to B" means the same thing in the agent's log and in the recording. Storing nothing for a frame with no new picture is both honest and cheap, and a clip maker repeats the last picture for it. |
+| D22 | **Numbering.** While the port is enabled, a record carries the number `FRAME` reports once that frame has ended: the number in the `WAIT 1` reply for it. Without a port, records are numbered from 0 at the start of the recording, and the file header says which scheme applies. | The agent's log already uses the port's numbers. A recording made from the menu without a port still needs numbers that are stable within the file. |
+| D23 | **The picture is the core's pixel output, before the view scales or filters it, stored as 24-bit RGB.** That is the buffer the core writes through `GB_set_pixels_output`, at its real size: 160 × 144, or 256 × 224 with an SGB border (`GB_get_screen_width`/`height`). It is taken before the view's shaders, scaling and frame blending, and after the core's palette and color correction, which is what the LCD shows. Each record's picture is compressed with zlib (system `libz`, level 6). Not proposed: DMG 2-bit shade indices, which the request listed as ideal. The core outputs only RGB. Mapping it back to shades depends on the palette setting, isn't defined for CGB or SGB colors, and isn't clean for the LCD-off screen. A clip maker that wants four shades can map the four DMG colors itself. | It's exactly what the emulator displayed, pixel for pixel, at any model. Game Boy frames compress to a few KB, so a 60 fps recording is a few hundred KB a second. zlib is readable from Python's standard library. |
+| D24 | **File format:** `<name>.sbrec`, little-endian, append-only. See "File format" below. Each record is self-contained, with its number, kind, size and payload, so a file can be read while it's still being written, and a cut-off last record is ignored. | One file per recording, streamable, and readable with `struct` and `zlib`. The record size allows for a screen size that changes mid-recording (the SGB border turned on or off). |
+| D25 | **Writing happens off the emulation thread.** At each counted frame, the emulation thread copies the frame (92 KB) and queues it. A serial dispatch queue converts it to RGB, compresses it and writes it. If more than 600 frames (about 10 s) are waiting, the recording stops with an error, and `RECORD` status shows it. It doesn't block emulation, and it doesn't drop frames silently. | Compression and disk I/O mustn't slow the agent's frames or its reads (request check 7). At normal speed the queue stays near empty. The cap is only for a disk that can't keep up. |
+| D26 | **Paths.** From the port, a name only: 1–64 characters from `A–Z a–z 0–9 . _ -`, not starting with `.`. The app appends `.sbrec` (and `.wav`, D27). The file goes in the document's folder: the `.gbcart` folder for a cart folder, otherwise the folder holding the ROM. An existing file is never overwritten; the command replies `ERR exists`. From the menu, a save panel lets the operator choose any path. | Under D1, the port changes nothing but buttons. That covers the filesystem too: a client can't pick a path, escape the folder (`/` and `..` can't be spelled), or clobber a battery save or an earlier recording. |
+| D27 | **Audio is opt-in, and aligned by emulated time.** `RECORD START <name> audio` also starts the core's WAV recording, to `<name>.wav`, at the same frame boundary. It's refused with `ERR audio busy` while the menu's audio recording runs, and the menu's audio item is disabled while the recorder's audio runs. The core supports only one audio recording, and starting a second would end the first (`Core/apu.c:2532-2534`). Every record carries the 8 MHz ticks of emulation since the recording started: the sum of `GB_run`'s returns, which is the same clock the APU's sample rate is set in. Audio sample index = ticks × rate ÷ 8,388,608, where rate is the one in the WAV header. Alignment is exact across LCD-off frames of odd lengths, and isn't promised across a rewind. Stopping the recording, by any route, also finalizes the WAV. | Stretches of video and audio line up without any guessing about frame length. The audio file is the core's own WAV, unchanged. |
+| D28 | **Port commands: `RECORD`, `RECORD START <name> [audio]` and `RECORD STOP`.** They're allowed from a controlling client and from a watcher; D16's watch-only list is amended to add them. They read the game and change none of its state. They're always answerable (D10). A `START` while emulation is stopped arms the recording, which begins at the next counted frame. `RECORD` alone replies with the status. | RoS-Map's driver starts a recording when a session starts. A watcher may record the operator's play. A client can tell an older port by its `ERR unknown command` reply to `RECORD`, so the `HELLO` versions stay as D19 left them. RoS-Map's controller compares the plain reply exactly. |
+| D29 | **Replies.**<br>• `RECORD` → `OK idle`, `OK recording <file> <first-frame> <records>`, or `OK stopped <file> <reason>` (after an error stop, until the next `START`).<br>• `RECORD START <name> [audio]` → `OK <file> <first-frame>`, where first-frame is the number the first record will carry. Errors: `bad argument` (the name), `exists`, `busy` (already recording), `audio busy`, `write <strerror>`.<br>• `RECORD STOP` → `OK <records>`, or `ERR not recording`. | One command answers "is it on, where, and since when". A client learns the first frame number before any record exists. |
+| D30 | **Indicator and menu.** The title gets " (recording)" while a recording runs, after any " (remote)" or " (watched)" (D12, D18). A menu item, "Start Frame Recording…" / "Stop Frame Recording", sits beside "Start Audio Recording…" (`MainMenu.xib:424`). It opens a save panel, and its recording has no audio; the audio item stays separate. | The operator can see a recording is on, and can record their own play with no client connected. |
+| D31 | **No change to `Core/`**, so the SPM package and the iOS build aren't touched. The Cocoa link line gains `-lz`. | The core's existing pixel output, vblank types and audio recording are enough. |
+
+## File format
+
+All integers are little-endian.
+
+**Header**, 32 bytes:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | magic `SBFRAMES` |
+| 8 | 4 | format version, `1` |
+| 12 | 4 | flags: bit 0, numbered by the port (D22); bit 1, audio recorded beside it (D27) |
+| 16 | 8 | first frame number |
+| 24 | 4 | pixel format: `1` = RGB888, rows top to bottom |
+| 28 | 4 | reserved, 0 |
+
+**Each record:** a 28-byte head, then its payload.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | frame number |
+| 8 | 8 | 8 MHz ticks since the recording started, at the end of this frame (D27) |
+| 16 | 1 | kind: `0` picture, `1` same as the previous frame (D21) |
+| 17 | 1 | flags: bit 0, played back while rewinding; bit 1, the LCD was off |
+| 18 | 2 | width (0 for kind 1) |
+| 20 | 2 | height (0 for kind 1) |
+| 22 | 2 | reserved, 0 |
+| 24 | 4 | payload length: 0 for kind 1, otherwise the zlib stream of width × height × 3 bytes |
+
+A small reader, `Misc/remote_control/read_sbrec.py` (standard library
+only), lists the records and writes any frame as a PNG. It is the
+reference for the format, and the checks use it.
+
+## Steps
+
+| # | Host | Action | Validate | Rollback |
+|---|---|---|---|---|
+| 0 | Mac | This TAD, in a PR from `next` to `develop`. Steps 1–2 land as follow-up commits on the same PR (canon's in-repo pattern). | The panel returns STATUS:CLEAN. RoS-Map posts STATUS:CLEAN as consumer. The operator says go. | Close the PR. |
+| 1 | Mac | The recorder, the file format, the menu item and the title (D20–D26, D30, D31), plus `read_sbrec.py`. | `make cocoa` builds clean. On `joyprobe.gb`, recording from the menu for about 10 s and stopping gives a file whose records are numbered consecutively from 0 with no gap, all kind 0 and 160 × 144. A recorded frame decoded to PNG matches, pixel for pixel, the app's own screenshot of the same frame taken while remote-paused. Turbo gives kind-1 records with no gap in the numbers. The title shows " (recording)". | Revert the step's commits. |
+| 2 | Mac | The port commands and audio (D27–D29). The checks go in `Misc/remote_control/check_record.py`. | Automated, against `joyprobe.gb`, from the request's checks:<br>**1)** `RECORD START`, 600 frames, then `RECORD STOP` gives 600 records numbered consecutively, matching `FRAME` before and after, and matching `joyprobe`'s own frame counter as read at the same boundaries.<br>**2)** Pixels: covered in Step 1.<br>**3)** A client disconnecting and reconnecting mid-recording leaves the numbers unbroken.<br>**4)** A remote `PAUSE` adds no records, and `STEP 5` adds exactly 5.<br>**5)** Recording works from a `HELLO watch` client.<br>**6)** Names with `/`, `..`, a leading `.` or a disallowed character get `ERR bad argument`, and an existing name gets `ERR exists`.<br>**7)** While recording, 600 pipelined `WAIT 1` + `READ`s skip no frame (the watch-mode TAD's check 6).<br>Also: with `audio`, the WAV's length in samples matches the last record's ticks × rate ÷ 8,388,608, to within one frame's samples. A `RECORD START … audio` during a menu audio recording gets `ERR audio busy`.<br>By hand (operator), with a watcher recording: their input stays live (request check 5), and the title shows " (watched) (recording)". | Revert the step's commits. |
+| 3 | Mac (RoS-Map lane) | The consumer check. `act.py --serve` records a session, and RoS-Map's clip tool cuts frames A to B into an MP4, with its audio. | The clip's frames line up with the agent's frame log: a known death or kill lands on the frame the log names. RoS-Map posts STATUS:CLEAN on the PR. | — |
+
+## Client review status
+
+- [ ] RoS-Map (game server lane): pending. Its request said "`WATCH`
+  stream", but the watch-mode TAD shipped no `WATCH` command (D19). Check 7
+  means its pipelined `WAIT 1` + `READ`. Points for RoS-Map to confirm:
+  - RGB instead of 2-bit shades (D23);
+  - kind-1 records for frames with no new picture (D21);
+  - audio alignment by ticks, not by a start frame alone (D27).
+- [x] SameBoy lane: drafted this TAD from RoS-Map's request.
+
+## Downstream commitments
+
+- **RoS-Map:**
+  - The driver sends `RECORD START <name> [audio]` at the start of a
+    session.
+  - The clip tool reads `.sbrec` per the format above, repeats the last
+    picture for kind-1 records, and cuts the WAV by ticks (D27).
+  - Recordings stay outside both repos.
+  - It runs Step 3.
+
+## Progress log
+
+- 2026-12-11: drafted by the SameBoy lane from RoS-Map's request,
+  delivered through the operator.
