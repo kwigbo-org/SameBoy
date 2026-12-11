@@ -52,6 +52,7 @@ static FILE *create_file(NSString *path, bool overwrite, NSString **error)
     if (!file) {
         *error = [NSString stringWithFormat:@"write %s", strerror(errno)];
         close(fd);
+        unlink(path.fileSystemRepresentation); // Empty now, so a retry under this name isn't refused as `exists`
     }
     return file;
 }

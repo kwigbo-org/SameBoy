@@ -250,3 +250,6 @@ reference for the format, and the checks use it.
     menu gave 3,615 records with no gaps. Picture records average 2.3 KB
     (median 2.4, max 3.1), so a normal-speed recording, all pictures, is
     about 140 KB/s, or 0.5 GB an hour. Version 1 needs no XOR record kind.
+- 2026-12-11: panel at `910f92b`: CLEAN by majority (3 of 4). Codex's LOW
+  was valid and is fixed: if `fdopen` fails after `open` creates a file,
+  the empty file is deleted, so a retry isn't refused as `exists`.
