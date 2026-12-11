@@ -1,6 +1,6 @@
 # TAD — frame recording for the SameBoy app (Cocoa)
 
-**Status:** proposed (2026-12-11). Gates: the panel, RoS-Map's consumer
+**Status:** Steps 0–2 complete (2026-12-11), PR #22; Step 3 (RoS-Map) next. Gates: the panel, RoS-Map's consumer
 review and the operator's go.
 **Extends:** [`remote-control.md`](remote-control.md) (D1–D15) and
 [`remote-watch-mode.md`](remote-watch-mode.md) (D16–D19). Both have
@@ -253,3 +253,17 @@ reference for the format, and the checks use it.
 - 2026-12-11: panel at `910f92b`: CLEAN by majority (3 of 4). Codex's LOW
   was valid and is fixed: if `fdopen` fails after `open` creates a file,
   the empty file is deleted, so a retry isn't refused as `exists`.
+- 2026-12-11: **Steps 1 and 2 complete.** The operator ran the remaining
+  checks by hand, in Metroid II.
+  - **Title:** it showed " (recording)" while recording.
+  - **Pixels:** during a remote pause, two screenshots taken 30 s apart
+    were byte-for-byte identical to the recording's last record (frame
+    377256, the paused frame). That recording held 8,178 consecutive
+    records.
+  - **A watcher recording while the operator played:** `HELLO watch` +
+    `RECORD START` for 60 s gave 3,595 records (382003–385597), all
+    pictures, with no gaps, at 1.95 KB per record. The operator's
+    controls worked, and the title showed " (watched) (recording)". The
+    file went beside the ROM (D26).
+
+  Step 3, RoS-Map's clip check, is next.
