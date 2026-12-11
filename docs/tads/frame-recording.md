@@ -1,6 +1,6 @@
 # TAD — frame recording for the SameBoy app (Cocoa)
 
-**Status:** Steps 0–2 complete (2026-12-11), PR #22; Step 3 (RoS-Map) next. Gates: the panel, RoS-Map's consumer
+**Status:** Steps 0–3 complete (2026-12-11), PR #22; awaiting merge. Gates: the panel, RoS-Map's consumer
 review and the operator's go.
 **Extends:** [`remote-control.md`](remote-control.md) (D1–D15) and
 [`remote-watch-mode.md`](remote-watch-mode.md) (D16–D19). Both have
@@ -267,3 +267,14 @@ reference for the format, and the checks use it.
     file went beside the ROM (D26).
 
   Step 3, RoS-Map's clip check, is next.
+- 2026-12-11: **Step 3 complete. RoS-Map STATUS:CLEAN at `c0da50b`**
+  (consumer comment on #22).
+  - `act.py --serve` recorded about 5.5 minutes of a new game of Metroid
+    II with audio: 19,939 records (frames 3062–23000), no gaps, 2.24 KB
+    per record.
+  - Two hits in the frame log land in the footage at +1 and +3 frames.
+    That's Metroid II drawing its energy readout behind its memory, and it
+    agrees with D22's offset of 0 for the recording itself.
+  - An 8 s clip (frames 15720–16196, 4×, H.264 + AAC), cut by the
+    records' sample counts, had picture and sound the same length
+    (7.986 s).
