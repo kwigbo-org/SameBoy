@@ -13,6 +13,7 @@ import struct
 import sys
 import time
 
+sys.dont_write_bytecode = True  # importing read_sbrec mustn't leave a __pycache__ in the repo
 PORT = int(sys.argv[1])
 FOLDER = sys.argv[2]
 spec = importlib.util.spec_from_file_location("read_sbrec", os.path.join(os.path.dirname(os.path.abspath(__file__)), "read_sbrec.py"))
