@@ -159,6 +159,11 @@ static __weak GBRemoteControl *portHolder;
     _frameEnded = true;
 }
 
+- (uint64_t)frameCount
+{
+    return _frames;
+}
+
 - (void)runLoopStarted:(GB_gameboy_t *)gb
 {
     [_lock lock];
@@ -549,6 +554,12 @@ static NSString *hex_reply(const uint8_t *bytes, unsigned length)
             return [NSString stringWithFormat:@"OK sameboy-remote %u watch", WATCH_PROTOCOL_VERSION];
         }
         return @"ERR bad argument";
+    }
+    if ([command isEqualToString:@"RECORD"]) {
+        /* frame-recording D28: for controllers and watchers alike, and always answerable
+           (D10 amended). It reads the game and changes none of its state. */
+        if (!self.recordCommand) return @"ERR unknown command";
+        return self.recordCommand([words subarrayWithRange:NSMakeRange(1, argc)]);
     }
     if (watching && [@[@"KEYS", @"PAUSE", @"RESUME", @"STEP"] containsObject:command]) {
         // D16: a watcher can't touch the game; arguments aren't checked

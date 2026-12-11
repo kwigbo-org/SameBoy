@@ -2,7 +2,9 @@
 ;   C000 = d-pad nibble (P1 bits 0-3 with P14 selected), 0 = pressed
 ;   C001 = button nibble (P1 bits 0-3 with P15 selected), 0 = pressed
 ;   C002 = frame counter (wraps)
-; Used to validate the remote-control port's KEYS timing.
+; While A is latched, the screen is drawn black (BGP = $FF), otherwise white (BGP = $00),
+; so a frame recording shows which frame first reacted to a key.
+; Used to validate the remote-control port's KEYS timing and frame recording.
 
 SECTION "Header", ROM0[$100]
     nop
@@ -47,6 +49,15 @@ Start:
 
     ld a, $30
     ldh [$FF00], a
+
+    ; Still in vblank, so the whole frame that follows is drawn with this palette
+    ld a, [$C001]
+    bit 0, a            ; A, 0 = pressed
+    ld a, $00
+    jr nz, .notA
+    ld a, $FF
+.notA
+    ldh [$FF47], a
 
     ld a, [$C002]
     inc a

@@ -44,7 +44,7 @@ frame counter that `FRAME` and `WAIT` report.
 |---|---|---|
 | D20 | **A frame recorder belongs to the document.** It is a new class, `GBFrameRecorder`, with one recording at a time per document. The port (D28) and the menu (D30) are two ways to control the same recorder. A recording outlives clients: it keeps running while clients disconnect and reconnect, and through an operator pause, a reset or a remote pause. It stops on `RECORD STOP`, on the menu item, when the document closes, or on a write error (D25). | The agent's driver reconnects between sessions, and a recording must not break when it does. The operator records their own play with no client connected. The document already owns the port (D9), and the recorder lives beside it. |
 | D21 | **A recording holds exactly the frames `FRAME` counts, one record each.** Those are the frame boundaries of `-run`'s single-core loop (D5), at any speed, including a `STEP`'s frames. Nothing is recorded while emulation isn't running, which covers a remote pause, a menu pause, the debugger stopped, and a link cable connected (D10's "not running"). Every vblank type that ends a counted frame gives one record:<br>• `NORMAL_FRAME` and `ARTIFICIAL`: a picture.<br>• `LCD_OFF`: a picture of the blank screen the core draws.<br>• `REPEAT` and `SKIPPED_FRAME`: a record marked "same as the previous frame", with no pixels. The core rendered nothing new for these. A `REPEAT` is a frame the screen keeps, and a turbo frame skipped with `SKIPPED_FRAME` isn't rendered at all (`Core/display.c:198-216`).<br>**The first record always holds a picture.** If the first counted frame drew nothing new, it stores the last picture the core drew, so a kind-1 record always has a picture before it.<br>**Rewind:** a rewind step reloads a saved state without a vblank (`GB_rewind_pop`, `Core/rewind.c:167-199`), so `FRAME` doesn't count it and nothing is recorded for it. Frames that run after a rewind are recorded with the numbers continuing, so the picture jumps back in game time there. | Frame numbers in the file never skip, so "frames A to B" means the same thing in the agent's log and in the recording. Storing nothing for a frame with no new picture is both honest and cheap, and a clip maker repeats the last picture for it. |
-| D22 | **Numbering.** While the port is enabled, a record carries the number `FRAME` reports once that frame has ended: the number in the `WAIT 1` reply for it. Without a port, records are numbered from 0 at the start of the recording, and the file header says which scheme applies.<br>**Which frame a picture shows** (RoS-Map's note 1). Record n's picture is what the LCD drew during frame n. A game's response to frame n's keys may show in it, or only in record n+1, depending on when the game reads the joypad and writes the screen. Step 2's check 1 measures this offset on `joyprobe.gb`, whose screen reflects its latched A (below), and writes it here as 0 or 1. Until then, it's unmeasured. | The agent's log already uses the port's numbers. A recording made from the menu without a port still needs numbers that are stable within the file. |
+| D22 | **Numbering.** While the port is enabled, a record carries the number `FRAME` reports once that frame has ended: the number in the `WAIT 1` reply for it. Without a port, records are numbered from 0 at the start of the recording, and the file header says which scheme applies.<br>**Which frame a picture shows** (RoS-Map's note 1). Record n's picture is what the LCD drew during frame n. A game's response to frame n's keys may show in it, or only in record n+1, depending on when the game reads the joypad and writes the screen. Step 2's check 1 measures this offset on `joyprobe.gb`, whose screen reflects its latched A (below), and writes it here as 0 or 1. **Measured: 0** (2026-12-11, `check_record.py` on `joyprobe.gb`). With A held from stepped frame n (n is `STEP 1`'s reply), record n is the first picture drawn dark. So record n's picture shows the game's response to frame n's keys, for a game that reads the joypad at the start of vblank and draws in the same frame. A game that reads its input later in the frame, or draws a frame behind, will show it in a later record. | The agent's log already uses the port's numbers. A recording made from the menu without a port still needs numbers that are stable within the file. |
 | D23 | **The picture is the core's pixel output, before the view scales or filters it, stored as 24-bit RGB.** That is the buffer the core writes through `GB_set_pixels_output`, at its real size: 160 × 144, or 256 × 224 with an SGB border (`GB_get_screen_width`/`height`). It is taken before the view's shaders, scaling and frame blending, and after the core's palette and color correction, which is what the LCD shows. Each record's picture is compressed with zlib (system `libz`, level 6). Not proposed: DMG 2-bit shade indices, which the request listed as ideal. The core outputs only RGB. Mapping it back to shades depends on the palette setting, isn't defined for CGB or SGB colors, and isn't clean for the LCD-off screen. A clip maker that wants four shades can map the four DMG colors itself.<br>**Size, measured** (RoS-Map's note 3): to be written here by Step 1, in KB per record on a scrolling screen. If it's much more than a few KB, a later format version could add an XOR-against-previous record kind, with a full picture every N records; version 1 doesn't need it. | It's exactly what the emulator displayed, pixel for pixel, at any model. Game Boy frames compress to a few KB, so a 60 fps recording is a few hundred KB a second. zlib is readable from Python's standard library. |
 | D24 | **File format:** `<name>.sbrec`, little-endian, append-only. See "File format" below. Each record is self-contained, with its number, kind, size and payload, so a file can be read while it's still being written, and a cut-off last record is ignored. | One file per recording, streamable, and readable with `struct` and `zlib`. The record size allows for a screen size that changes mid-recording (the SGB border turned on or off). |
 | D25 | **Writing happens off the emulation thread.** At each counted frame, the emulation thread copies the frame and queues it: width × height × 4 bytes, so 92 KB for the Game Boy screen and 224 KB with an SGB border. A serial dispatch queue converts it to RGB, compresses it and writes it. If more than 600 frames (about 10 s, at most 55 MB, or 134 MB with an SGB border) are waiting, the recording stops with an error, and `RECORD` status shows it. It doesn't block emulation, and it doesn't drop frames silently. | Compression and disk I/O mustn't slow the agent's frames or its reads (request check 7). At normal speed the queue stays near empty. The cap is only for a disk that can't keep up. |
@@ -170,3 +170,59 @@ reference for the format, and the checks use it.
   dissent was valid and is fixed: Step 2's picture-timing check now
   defines n as the number in `STEP 1`'s reply. A pause at frame n makes
   the stepped frame n+1, so the old wording was off by one.
+- 2026-12-11: lite panel at `76b71a0`: CLEAN (3 of 3). RoS-Map consumer
+  CLEAN. Operator go.
+- 2026-12-11: **Steps 1 and 2 landed together.** The menu start can't be
+  scripted on this host (System Events needs a permission prompt), so the
+  port commands came first, and the automated checks exercise the
+  recorder through them.
+  - `Cocoa/GBFrameRecorder.h/.m`, the recorder:
+    - a pthread mutex for start and stop against commits;
+    - a serial writer queue that converts, compresses with zlib and
+      writes, capped at 600 queued frames;
+    - its own WAV, with the header's sizes fixed on close;
+    - a 64-bit count of samples written in each record.
+  - `Document.m`:
+    - the recorder is created with the document;
+    - the vblank capture happens before the flip;
+    - the single-core loop commits the frame **before** the remote's
+      `frameBoundary:`, numbered `frameCount + 1`. This was found in
+      testing: committing after it lost the last frame whenever a
+      `RECORD STOP` was queued behind a `WAIT` or `STEP` ending on that
+      frame.
+    - the `RECORD` handler, with the name rules;
+    - the menu item, whose save panel starts the recorder via
+      `performAtomicBlock:`;
+    - the " (recording)" title;
+    - samples are taken on entry to `gotNewSample:`.
+  - `GBRemoteControl`: `RECORD` is answered through a `recordCommand`
+    block, for both connection modes, before the watch-only check.
+    `frameCount` is new.
+  - `Makefile`: `-lz`.
+  - `MainMenu.xib`: "Start Frame Recording…".
+  - `Misc/remote_control/`:
+    - `read_sbrec.py` and `check_record.py` are new;
+    - `joyprobe.asm` draws black while A is latched.
+  - Validation: `make cocoa` builds clean. On `joyprobe.gb`, port 8769:
+    - **`check_record.py`: 26 of 26 pass.**
+      - 600 frames give 600 consecutive records matching `START`'s first
+        frame and the `WAIT` reply.
+      - The picture offset is 0.
+      - `PAUSE` for 1 s, then `STEP 5`, gives exactly 5 records.
+      - All seven bad names are refused, and an existing name gives
+        `ERR exists`.
+      - Numbers stay unbroken across a reconnect.
+      - The WAV holds exactly the last record's sample count, 1607–1608
+        samples per record at 96 kHz (expected 1607.3).
+      - No frame is skipped in RoS-Map's controller shape or the
+        watcher's shape while recording.
+      - A watcher can record.
+    - `check_watch.py` 17/17, `check_frames_reads_keys.py` 21/21 and
+      `check_pause_step.py` 14/14 still pass.
+  - **Still owed (operator, by hand):**
+    - Step 1: the menu item records about 10 s and stops, the title shows
+      " (recording)", turbo gives kind-1 records with no gap, and a
+      recorded frame matches the app's own screenshot pixel for pixel.
+    - D23's size: a minute of Metroid II recorded from the menu.
+    - Step 2: a watcher recording while the operator plays, with their
+      input live and the title " (watched) (recording)".
