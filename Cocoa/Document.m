@@ -618,6 +618,7 @@ static unsigned *multiplication_table_for_frequency(unsigned frequency)
             }
         }
         [remoteControl runLoopStopped];
+        [frameRecorder loopStopped];
     }
     [self postRun];
     _stopping = false;
@@ -3088,7 +3089,10 @@ static bool isValidRecordingName(NSString *name)
     }
     if ([arguments[0] isEqualToString:@"STOP"] && arguments.count == 1) {
         if (!_frameRecorder.recording) return @"ERR not recording";
-        return [NSString stringWithFormat:@"OK %llu", [_frameRecorder stop]];
+        uint64_t records = [_frameRecorder stop];
+        NSString *reason = _frameRecorder.stopReason;
+        if (reason) return [@"ERR " stringByAppendingString:reason]; // The files couldn't be finished
+        return [NSString stringWithFormat:@"OK %llu", records];
     }
     if ([arguments[0] isEqualToString:@"START"] &&
         (arguments.count == 2 || (arguments.count == 3 && [arguments[2] isEqualToString:@"audio"]))) {
@@ -3120,7 +3124,9 @@ static bool isValidRecordingName(NSString *name)
     if (!_frameRecorder) return;
     if (_frameRecorder.recording) {
         uint64_t records = [_frameRecorder stop];
-        [self.osdView displayText:[NSString stringWithFormat:@"Frame recording ended (%llu frames)", records]];
+        if (!_frameRecorder.stopReason) { // Otherwise frameRecorderStateChanged shows why
+            [self.osdView displayText:[NSString stringWithFormat:@"Frame recording ended (%llu frames)", records]];
+        }
         return;
     }
     // frame-recording D30: from the menu, the operator picks any path in a save panel

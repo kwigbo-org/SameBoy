@@ -35,7 +35,8 @@
                       width:(unsigned)width
                      height:(unsigned)height;
 /* Stops the recording and waits for every queued record to be written. Any thread.
-   Returns the number of records written. */
+   Returns the number of records written. If finishing the files failed, stopReason
+   says why. */
 - (uint64_t)stop;
 
 /* Emulation thread only. */
@@ -49,4 +50,6 @@
 - (void)audioSample:(const GB_sample_t *)sample;
 /* When the single-core run loop starts: drops a vblank seen outside it (linked play). */
 - (void)loopStarted;
+/* When the single-core run loop exits: audio isn't buffered again until it restarts. */
+- (void)loopStopped;
 @end

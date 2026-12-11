@@ -15,6 +15,9 @@
 #define RECORD_FLAG_LCD_OFF 2
 #define MAX_BACKLOG 600 // Frames queued for writing before the recording gives up (D25)
 #define COMPRESSION_LEVEL 6
+/* A WAV's sizes are 32-bit: stop before the RIFF size would wrap, about 3.1 hours at
+   96 kHz (D27). The recording then reports `audio limit`, and a client starts another. */
+#define MAX_WAV_DATA_BYTES (0xFFFFFFFFull - 36)
 
 static void put16(uint8_t *p, uint16_t v) { p[0] = v; p[1] = v >> 8; }
 static void put32(uint8_t *p, uint32_t v) { put16(p, v); put16(p + 2, v >> 16); }
@@ -83,6 +86,7 @@ static FILE *create_file(NSString *path, bool overwrite, NSString **error)
     unsigned _pendingWidth, _pendingHeight;
     NSMutableData *_pendingPixels;
     bool _recordingAudio;
+    bool _loopLive; // The single-core run loop, the only one that counts frames, is running
     unsigned _sampleRate;
     NSMutableData *_pendingAudio; // Samples since the last record
 }
@@ -185,8 +189,13 @@ static FILE *create_file(NSString *path, bool overwrite, NSString **error)
     if (fwrite(header, sizeof(header), 1, file) != 1 ||
         (wavFile && fwrite(wavHeader, sizeof(wavHeader), 1, wavFile) != 1)) {
         NSString *reason = [NSString stringWithFormat:@"write %s", strerror(errno)];
+        // Created just now: remove them, so a retry under the same name isn't refused as `exists`
         fclose(file);
-        if (wavFile) fclose(wavFile);
+        unlink(path.fileSystemRepresentation);
+        if (wavFile) {
+            fclose(wavFile);
+            unlink(audioPath.fileSystemRepresentation);
+        }
         pthread_mutex_unlock(&_mutex);
         return reason;
     }
@@ -233,30 +242,44 @@ static FILE *create_file(NSString *path, bool overwrite, NSString **error)
     pthread_mutex_unlock(&_mutex);
 
     // Every record queued before this point is written first
+    __block NSString *closeError = nil;
     dispatch_sync(_queue, ^{
-        [self closeFile];
+        closeError = [self closeFile];
     });
+    if (closeError) {
+        // Finishing the files failed: the recording may be incomplete, so say so (D29)
+        pthread_mutex_lock(&_mutex);
+        _stopReason = closeError;
+        pthread_mutex_unlock(&_mutex);
+    }
     if (self.stateChanged) self.stateChanged();
     return _records;
 }
 
-/* Writer queue only. */
-- (void)closeFile
+/* Writer queue only. Flushes and closes both files; returns an error message if any
+   of it failed, since buffered data reaches the disk only here. */
+- (NSString *)closeFile
 {
+    NSString *error = nil;
     if (_file) {
-        fclose(_file);
+        if (fclose(_file)) {
+            error = [NSString stringWithFormat:@"write %s", strerror(errno)];
+        }
         _file = NULL;
     }
     if (_wavFile) {
         // D27: the header's sizes are known only now
         uint8_t header[44];
         wav_header(header, _wavSampleRate, (uint32_t)(_samplesWritten * 4));
-        if (fseek(_wavFile, 0, SEEK_SET) == 0) {
-            fwrite(header, sizeof(header), 1, _wavFile);
+        if (fseek(_wavFile, 0, SEEK_SET) || fwrite(header, sizeof(header), 1, _wavFile) != 1) {
+            error = error ?: [NSString stringWithFormat:@"write %s", strerror(errno)];
         }
-        fclose(_wavFile);
+        if (fclose(_wavFile)) {
+            error = error ?: [NSString stringWithFormat:@"write %s", strerror(errno)];
+        }
         _wavFile = NULL;
     }
+    return error;
 }
 
 /* Writer queue only: a write failed, so the recording stops by itself (D25). */
@@ -271,7 +294,7 @@ static FILE *create_file(NSString *path, bool overwrite, NSString **error)
         _seed = nil;
     }
     pthread_mutex_unlock(&_mutex);
-    [self closeFile];
+    [self closeFile]; // Already failing; the first reason is the one reported
     if (wasActive) {
         NSLog(@"Frame recording stopped: %@", reason);
         if (self.stateChanged) self.stateChanged();
@@ -282,13 +305,21 @@ static FILE *create_file(NSString *path, bool overwrite, NSString **error)
 
 - (void)loopStarted
 {
+    _loopLive = true;
     _pending = false;
     _pendingAudio.length = 0;
 }
 
+- (void)loopStopped
+{
+    _loopLive = false;
+}
+
 - (void)audioSample:(const GB_sample_t *)sample
 {
-    if (!_recording || !_recordingAudio) return;
+    /* Only while the single-core loop runs: it's the only one that commits frames, and
+       the only place this buffer drains, so linked play would otherwise grow it forever */
+    if (!_recording || !_recordingAudio || !_loopLive) return;
     [_pendingAudio appendBytes:sample length:sizeof(*sample)]; // 16-bit left, right: little-endian on every Mac
 }
 
@@ -378,6 +409,10 @@ static FILE *create_file(NSString *path, bool overwrite, NSString **error)
     if (!_file) return; // Stopped or failed while this record was queued
 
     // D27: this frame's samples go in first, so the record carries the count including them
+    if (audio.length && _wavFile && _samplesWritten * 4 + audio.length > MAX_WAV_DATA_BYTES) {
+        [self failWithReason:@"audio limit"];
+        return;
+    }
     if (audio.length && _wavFile) {
         if (fwrite(audio.bytes, audio.length, 1, _wavFile) != 1) {
             [self failWithReason:[NSString stringWithFormat:@"write %s", strerror(errno)]];
