@@ -17,6 +17,7 @@
 #import "GBHexStatusBarRepresenter.h"
 #import "NSObject+DefaultsObserver.h"
 #import "GBRemoteControl.h"
+#import "GBFrameRecorder.h"
 #import <pthread/sched.h>
 
 #define likely(x)   GB_likely(x)
@@ -129,6 +130,8 @@
     bool _romModified;
 
     GBRemoteControl *_remoteControl;
+    GBFrameRecorder *_frameRecorder; // Created once with the document; never replaced (frame-recording D20)
+    bool _recorderFrameEnded; // Emulation thread only: a vblank was captured for the recorder
 }
 
 static void boot_rom_load(GB_gameboy_t *gb, GB_boot_rom_t type)
@@ -376,6 +379,11 @@ static void debuggerReloadCallback(GB_gameboy_t *gb)
 - (void)vblankWithType:(GB_vblank_type_t)type
 {
     [_remoteControl vblank]; // Every vblank type counts as a frame
+    if (_frameRecorder.recording) {
+        // Before the flip below, while self.view.pixels still holds the frame just drawn
+        [_frameRecorder vblank:type pixels:self.view.pixels width:GB_get_screen_width(&_gb) height:GB_get_screen_height(&_gb)];
+        _recorderFrameEnded = true;
+    }
 
     if (type == GB_VBLANK_TYPE_SKIPPED_FRAME) {
         double frameUsage = GB_debugger_get_frame_cpu_usage(&_gb);
@@ -432,6 +440,8 @@ static void debuggerReloadCallback(GB_gameboy_t *gb)
 
 - (void)gotNewSample:(GB_sample_t *)sample
 {
+    // frame-recording D27: every sample the core generates, before volume and playback
+    [_frameRecorder audioSample:sample];
     if (_gbsVisualizer) {
         [_gbsVisualizer addSample:sample];
     }
@@ -569,7 +579,11 @@ static unsigned *multiplication_table_for_frequency(unsigned frequency)
     }
     else {
         GBRemoteControl *remoteControl = _remoteControl;
+        GBFrameRecorder *frameRecorder = _frameRecorder;
         [remoteControl runLoopStarted:&_gb];
+        // frame-recording D21: only frames counted here are recorded, not linked play's
+        _recorderFrameEnded = false;
+        [frameRecorder loopStarted];
         while (_running) {
             if ([remoteControl waitIfPaused:&_gb]) {
                 // Remote-paused at a frame boundary; main-thread atomic blocks still run
@@ -589,6 +603,14 @@ static unsigned *multiplication_table_for_frequency(unsigned frequency)
             else {
                 GB_run(&_gb);
             }
+            if (unlikely(_recorderFrameEnded)) {
+                /* Before the remote's boundary, which may run a RECORD STOP queued behind
+                   a WAIT or STEP ending on this frame; that frame belongs in the recording.
+                   The remote counts the same vblank in -frameBoundary:, so this frame's
+                   FRAME number is one more than its count now (frame-recording D22). */
+                _recorderFrameEnded = false;
+                [frameRecorder frameEnded:remoteControl.frameCount + 1 sampleRate:GB_get_sample_rate(&_gb)];
+            }
             [remoteControl frameBoundary:&_gb];
             if (unlikely(_pendingAtomicBlock)) {
                 _pendingAtomicBlock();
@@ -596,6 +618,7 @@ static unsigned *multiplication_table_for_frequency(unsigned frequency)
             }
         }
         [remoteControl runLoopStopped];
+        [frameRecorder loopStopped];
     }
     [self postRun];
     _stopping = false;
@@ -1084,6 +1107,17 @@ again:;
         if (!self.gbsPlayerView) {
             _remoteControl = [GBRemoteControl remoteControlIfEnabled];
             __weak Document *weakSelf = self;
+            _frameRecorder = [[GBFrameRecorder alloc] init];
+            _remoteControl.recordCommand = ^NSString *(NSArray<NSString *> *arguments) {
+                return [weakSelf remoteRecordCommand:arguments];
+            };
+            _frameRecorder.stateChanged = ^{
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    // frame-recording D30: the title shows " (recording)"
+                    [weakSelf.windowControllers makeObjectsPerformSelector:@selector(synchronizeWindowTitleWithDocumentName)];
+                    [weakSelf frameRecorderStateChanged];
+                });
+            };
             _remoteControl.connectionChanged = ^{
                 dispatch_async(dispatch_get_main_queue(), ^{
                     // D12, D18: the title shows " (remote)" or " (watched)" while a client is connected
@@ -1177,13 +1211,17 @@ again:;
 
 - (NSString *)displayName
 {
+    NSString *name = [super displayName];
     if (_remoteControl.clientControlling) {
-        return [[super displayName] stringByAppendingString:@" (remote)"];
+        name = [name stringByAppendingString:@" (remote)"];
     }
-    if (_remoteControl.clientWatching) {
-        return [[super displayName] stringByAppendingString:@" (watched)"];
+    else if (_remoteControl.clientWatching) {
+        name = [name stringByAppendingString:@" (watched)"];
     }
-    return [super displayName];
+    if (_frameRecorder.recording) {
+        name = [name stringByAppendingString:@" (recording)"];
+    }
+    return name;
 }
 
 - (NSString *)windowNibName
@@ -1447,6 +1485,7 @@ static bool is_path_writeable(const char *path)
         [[NSUserDefaults standardUserDefaults] setInteger:self.mainWindow.frame.size.height forKey:@"LastWindowHeight"];
     }
     [self stop];
+    [_frameRecorder stop]; // After -stop, so no frame is captured after it (frame-recording D20)
     _remoteControl = nil; // Only after -stop, since the emulation thread's vblank callback uses it
     [_consoleOutputLock lock];
     [_consoleOutputTimer invalidate];
@@ -1542,6 +1581,10 @@ static bool is_path_writeable(const char *path)
     }
     else if ([anItem action] == @selector(toggleDisplayObjects:)) {
         [(NSMenuItem *)anItem setState:!GB_is_object_rendering_disabled(&_gb)];
+    }
+    else if ([anItem action] == @selector(toggleFrameRecording:)) {
+        [(NSMenuItem *)anItem setTitle:_frameRecorder.recording? @"Stop Frame Recording" : @"Start Frame Recording…"];
+        return _frameRecorder != nil;
     }
     else if ([anItem action] == @selector(toggleAudioRecording:)) {
         [(NSMenuItem *)anItem setTitle:_isRecordingAudio? @"Stop Audio Recording" : @"Start Audio Recording…"];
@@ -2985,6 +3028,128 @@ enum GBWindowResizeAction
         }
         if (shouldResume) {
             [self start];
+        }
+    }];
+}
+
+/* frame-recording D26: recordings go in the document's folder, which is the cart
+   folder itself for a .gbcart, otherwise the folder holding the ROM. */
+- (NSURL *)frameRecordingFolder
+{
+    if (self.isCartContainer) return self.fileURL;
+    return self.fileURL.URLByDeletingLastPathComponent;
+}
+
+/* Emulation thread, or while emulation isn't running: via -performAtomicBlock:. */
+- (NSString *)startFrameRecordingAtPath:(NSString *)path audioPath:(NSString *)audioPath overwrite:(bool)overwrite
+{
+    // frame-recording D22: numbered by the port's FRAME when this document holds the port
+    GBRemoteControl *remoteControl = _remoteControl;
+    return [_frameRecorder startWithPath:path
+                               audioPath:audioPath
+                              sampleRate:GB_get_sample_rate(&_gb)
+                               overwrite:overwrite
+                              firstFrame:remoteControl? remoteControl.frameCount + 1 : 0
+                          numberedByPort:remoteControl != nil
+                                    seed:self.view.currentBuffer
+                                   width:GB_get_screen_width(&_gb)
+                                  height:GB_get_screen_height(&_gb)];
+}
+
+/* frame-recording D26: 1-64 of A-Z a-z 0-9 . _ -, no leading ".", no ".." anywhere,
+   so a name can't leave the folder or name a hidden file. */
+static bool isValidRecordingName(NSString *name)
+{
+    if (name.length < 1 || name.length > 64) return false;
+    if ([name hasPrefix:@"."] || [name rangeOfString:@".."].location != NSNotFound) return false;
+    for (unsigned i = 0; i < name.length; i++) {
+        unichar c = [name characterAtIndex:i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '.' || c == '_' || c == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The port's RECORD command (frame-recording D28, D29). Runs with the remote's queue
+   owner: on the emulation thread at a frame boundary, or while emulation isn't running. */
+- (NSString *)remoteRecordCommand:(NSArray<NSString *> *)arguments
+{
+    if (arguments.count == 0) {
+        NSString *file = _frameRecorder.path.lastPathComponent;
+        if (_frameRecorder.recording) {
+            return [NSString stringWithFormat:@"OK recording %@ %llu %llu", file, _frameRecorder.firstFrame, _frameRecorder.records];
+        }
+        NSString *reason = _frameRecorder.stopReason;
+        if (reason) {
+            return [NSString stringWithFormat:@"OK stopped %@ %@", file, reason];
+        }
+        return @"OK idle";
+    }
+    if ([arguments[0] isEqualToString:@"STOP"] && arguments.count == 1) {
+        if (!_frameRecorder.recording) return @"ERR not recording";
+        uint64_t records = [_frameRecorder stop];
+        NSString *reason = _frameRecorder.stopReason;
+        if (reason) return [@"ERR " stringByAppendingString:reason]; // The files couldn't be finished
+        return [NSString stringWithFormat:@"OK %llu", records];
+    }
+    if ([arguments[0] isEqualToString:@"START"] &&
+        (arguments.count == 2 || (arguments.count == 3 && [arguments[2] isEqualToString:@"audio"]))) {
+        NSString *name = arguments[1];
+        if (!isValidRecordingName(name)) return @"ERR bad argument";
+        if (_frameRecorder.recording) return @"ERR busy";
+        NSURL *folder = self.frameRecordingFolder;
+        NSString *file = [name stringByAppendingString:@".sbrec"];
+        NSString *path = [folder URLByAppendingPathComponent:file].path;
+        NSString *audioPath = arguments.count == 3? [folder URLByAppendingPathComponent:[name stringByAppendingString:@".wav"]].path : nil;
+        NSString *error = [self startFrameRecordingAtPath:path audioPath:audioPath overwrite:false];
+        if (error) return [@"ERR " stringByAppendingString:error];
+        return [NSString stringWithFormat:@"OK %@ %llu", file, _frameRecorder.firstFrame];
+    }
+    return @"ERR bad argument";
+}
+
+/* Main thread, from the recorder's stateChanged. */
+- (void)frameRecorderStateChanged
+{
+    NSString *reason = _frameRecorder.stopReason;
+    if (!_frameRecorder.recording && reason) {
+        [self.osdView displayText:[NSString stringWithFormat:@"Frame recording stopped: %@", reason]];
+    }
+}
+
+- (IBAction)toggleFrameRecording:(id)sender
+{
+    if (!_frameRecorder) return;
+    if (_frameRecorder.recording) {
+        uint64_t records = [_frameRecorder stop];
+        if (!_frameRecorder.stopReason) { // Otherwise frameRecorderStateChanged shows why
+            [self.osdView displayText:[NSString stringWithFormat:@"Frame recording ended (%llu frames)", records]];
+        }
+        return;
+    }
+    // frame-recording D30: from the menu, the operator picks any path in a save panel
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.allowedFileTypes = @[@"sbrec"];
+    panel.directoryURL = self.frameRecordingFolder;
+    panel.nameFieldStringValue = [[self.fileURL.lastPathComponent stringByDeletingPathExtension] stringByAppendingPathExtension:@"sbrec"];
+    [panel beginSheetModalForWindow:self.mainWindow completionHandler:^(NSInteger result) {
+        if (result != NSModalResponseOK) return;
+        [panel orderOut:self];
+        __block NSString *error = nil;
+        [self performAtomicBlock:^{
+            // The panel already asked before replacing an existing file
+            error = [self startFrameRecordingAtPath:panel.URL.path audioPath:nil overwrite:true];
+        }];
+        if (error) {
+            NSAlert *alert = [[NSAlert alloc] init];
+            [alert setMessageText:[NSString stringWithFormat:@"Could not start frame recording: %@", error]];
+            [alert setAlertStyle:NSAlertStyleCritical];
+            [alert runModal];
+        }
+        else {
+            [self.osdView displayText:@"Frame recording started"];
         }
     }];
 }

@@ -426,6 +426,11 @@
                                     <action selector="toggleAudioRecording:" target="-1" id="YE5-mi-Yzd"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Start Frame Recording…" id="fRm-Rc-0Mi">
+                                <connections>
+                                    <action selector="toggleFrameRecording:" target="-1" id="fRm-Rc-0Ac"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Mute Sound" secondaryImage="speaker.slash" catalog="system" keyEquivalent="m" id="zo0-Rh-wTu">
                                 <connections>
                                     <action selector="mute:" target="-1" id="eK3-ea-ExJ"/>
