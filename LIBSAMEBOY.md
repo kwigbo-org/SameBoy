@@ -8,7 +8,13 @@ Snapshot of this fork's `libsameboy.{so,a,o,dylib,dll}` build target — what it
 >
 > - **Not refreshed since two upstream syncs:** `8355996` (`213a12c`) and `2764e24` (`ea667ad`, core 1.0.5). The refresh this doc asks for is owed.
 > - **The consumer it describes has changed:** the kwigbo-gb-sdk harness is Swift now (kwigbo-gb-sdk #578), not Python, so the `ctypes` consumption sketched here is the pre-port design. See the note at the top of [ROADMAP.md](ROADMAP.md).
-> - **Prereqs were verified on Linux:** `make lib` is still unverified on the Mac.
+> - **Prereqs were verified on Linux,** which was decommissioned on 2026-10-04.
+>   On 2026-12-13, `make lib` built on the Mac (`develop` at `6f5e957`).
+>   `libsameboy.a` exports the core API. `libsameboy.dylib` exports
+>   nothing, because the Makefile's Darwin `LDFLAGS` pass an empty
+>   `-exported_symbols_list` to every link (`Makefile:388`). The prereq
+>   table below hasn't been re-checked for the Mac. See D-1 and D-7 in
+>   [docs/DECISIONS.md](docs/DECISIONS.md).
 
 This doc is a re-runnable substrate audit, not a forward-looking plan. Refresh after every "Branch sync" upstream merge; flag drift to the operator.
 
