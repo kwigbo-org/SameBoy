@@ -43,7 +43,7 @@ Complements existing `--length`. See "Why `--stop-at` lives in Tester regardless
 
 Adds a `cycles` column to the trace TSV: the T-cycle count for each emulated frame. SameBoy's Core already tracks total cycles internally; the per-frame delta is what surfaces perf regressions.
 
-**Use case**: a golden trace pinning cycles per frame fails when a code-path cost changes — "PR #X added 200 cycles to the player hot path" surfaces before it manifests as visible lag at runtime. Critical for vblank-budget-sensitive paths (see SDK [CLAUDE.md](../kwigbo-gb-sdk/CLAUDE.md) risk-sensitive paths — player hot-path, vblank/LYC/palette pipeline) and for SDK Phase 7 (optimization sweep) regression discipline.
+**Use case**: a golden trace pinning cycles per frame fails when a code-path cost changes — "PR #X added 200 cycles to the player hot path" surfaces before it manifests as visible lag at runtime. Critical for vblank-budget-sensitive paths (see SDK [CLAUDE.md](../GB-SDK/CLAUDE.md) risk-sensitive paths — player hot-path, vblank/LYC/palette pipeline) and for SDK Phase 7 (optimization sweep) regression discipline.
 
 **Implementation**: one new flag, one new column, ~15 LOC. Mechanism in vblank callback: read total cycles, subtract last frame's value, emit.
 
@@ -117,7 +117,7 @@ Substrate verified 2026-05-17 — see [LIBSAMEBOY.md](LIBSAMEBOY.md) for the aud
 
 ### Migration trigger
 
-When CPU register watches or screen hashes are actively wanted within 2–3 PRs. Most likely triggers are Phase 3 collision-query or Phase 4 FSM restructure work on the SDK side — see [`../kwigbo-gb-sdk/docs/internals/ROADMAP.md`](../kwigbo-gb-sdk/docs/internals/ROADMAP.md).
+When CPU register watches or screen hashes are actively wanted within 2–3 PRs. Most likely triggers are Phase 3 collision-query or Phase 4 FSM restructure work on the SDK side — see [`../GB-SDK/docs/internals/ROADMAP.md`](../GB-SDK/docs/internals/ROADMAP.md).
 
 ### Costs identified at decision time (do not lose these on revisit)
 

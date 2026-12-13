@@ -1,26 +1,63 @@
 # SameBoy (kwigbo-org fork) — agent working notes
 
-Anchor doc for any Claude Code session working in this repo, on either host.
-Read this before assuming a workflow rule — including the rule that this file
-is not itself canonical (see below).
+Anchor doc for any Claude Code session working in this repo. Read this
+before assuming a workflow rule — including the rule that this file is not
+itself canonical (see below).
+
+**Start here:** read [`docs/DECISIONS.md`](docs/DECISIONS.md) first, ahead of
+any conversation summary. It's the record of what the operator has decided
+and what is waiting on them.
 
 ## Canonical process docs
 
-The source of truth for review/merge workflow and the multi-agent lane model
-lives in the `agent-server-manager` repo, checked out as a sibling of this one:
+The source of truth for the review and merge workflow, and for how projects
+work together, lives in Manager's repo, `Agent-Manager`, beside this one in
+`~/Documents/LLM-Projects/`:
 
 | Doc | Covers |
 |---|---|
-| [`../agent-server-manager/CODE_REVIEW_PROCESS.md`](../agent-server-manager/CODE_REVIEW_PROCESS.md) | TAD phase, reviewer panel + tiers, majority-vote marker, iteration discipline, merge gates |
-| [`../agent-server-manager/CLAUDE.md`](../agent-server-manager/CLAUDE.md) | Strict-lane model — who may write where |
-
-Relative `../` paths on purpose: the same link resolves on the Linux box
-(`/home/ubuntu/…`) and on the operator's Mac (`~/Desktop/Desktop/Git/…`).
+| [`../Agent-Manager/CODE_REVIEW_PROCESS.md`](../Agent-Manager/CODE_REVIEW_PROCESS.md) | Layout, decisions, TAD phase, reviewer panel and tiers, majority-vote marker, iteration discipline, lane review, merge gates |
+| [`../Agent-Manager/CLAUDE.md`](../Agent-Manager/CLAUDE.md) | What Manager owns, and the shared scripts and settings |
 
 **Re-read the canon at the moment a rule is invoked.** Do not act on a cached
 summary — panel composition, majority threshold, and merge gates have all
 changed before. That warning applies to this file too: everything below is a
 fork-local convenience, and the canon wins on any conflict.
+
+### Manager's scripts and the hook
+
+Call Manager's scripts where they live, from this repo's root:
+
+```sh
+../Agent-Manager/scripts/code-review.sh --pr <N>          # add --lite for routine PRs
+MERGE_PR_BASE=develop MERGE_PR_HEAD=next ../Agent-Manager/scripts/merge-pr.sh <N>
+../Agent-Manager/scripts/resolve-pr-comments.sh …
+../Agent-Manager/scripts/lane-review.sh …
+```
+
+The shared settings' hook refuses any other form: a call after `cd`, a call
+from a subfolder, or a copy of a script. It also refuses compound commands
+(`&&`, `||`, `;`, pipes, background `&`, `bash -c`), so run one command per
+call and use `git -C <path>` instead of `cd`. Projects can't write into
+Manager's folder. Notes for Manager go through the operator.
+
+`.claude/settings.json` is a link to the shared settings
+(`../../Agent-Manager/settings/project.json`), and `.claude/settings.local.json`
+holds this repo's own approvals. Both are in `.gitignore`.
+
+### Decisions (summary; see "Decisions" in the canon)
+
+- **`docs/DECISIONS.md`** holds each decision as a question, a
+  recommendation and a resolution, grouped Open / Resolved / Resolved and
+  built. Built entries move to `docs/decisions/archive/`.
+- **Stop and surface:** when the operator's intent is unclear, or a choice
+  changes direction, scope, a guardrail or another project's work, add an
+  open entry with a recommendation, ask, and stop that thread.
+- **The reply rule:** every message to the operator ends either with one
+  line, "Nothing needed from you", or with a separate "Needs you" block,
+  last: the question, the recommendation, and exactly what to reply.
+- **The task list:** for work of more than one step, keep the session's
+  task list current.
 
 ## Branch model (fork shape — differs from standard kwigbo repos)
 
@@ -38,29 +75,27 @@ Merge requires the fork-mode env vars — without them `merge-pr.sh` defaults to
 `base=main head=develop` and refuses with a base/head mismatch:
 
 ```sh
-MERGE_PR_BASE=develop MERGE_PR_HEAD=next ~/merge-pr.sh <PR>
+MERGE_PR_BASE=develop MERGE_PR_HEAD=next ../Agent-Manager/scripts/merge-pr.sh <PR>
 ```
 
 `gh pr create` on a fork defaults to **upstream** (`LIJI32/SameBoy`). Confirm
 `git config remote.origin.gh-resolved` is `base` before diagnosing this as a
 token problem.
 
-## Two-host lane
+## Build host
 
-Unlike the single-host lanes, this fork is developed across two machines
-because neither can build all of it. Both sides are required; neither is
-optional.
+Everything builds and runs on the operator's Mac. Until 2026-10-04 a Linux
+box built some targets; it was decommissioned then, and the frozen TADs'
+mentions of it are history.
 
-| Capability | Host |
+| Target | Notes |
 |---|---|
-| `make tester`, `make bootroms` | Either — verified on the Mac too (RGBDS installed there) |
-| `make sdl`, `make libretro`, `make lib` | Linux box |
-| `kwigbo-gb-sdk` harness tests that consume `sameboy_tester` | **Mac** — the SDK moved off the Linux server (operator, 2026-12-01) and lives at `../kwigbo-gb-sdk`. Its harness is Swift since kwigbo-gb-sdk #578 (`Tests/HarnessTests`, `KWIGBO_HARNESS=1`). It runs **this checkout's** `build/bin/tester/sameboy_tester` unless `SAMEBOY_FORK_DIR` points elsewhere, so `make clean` here removes the binary the SDK needs; re-run `make tester`. |
-| Review panel + merge scripts (`~/code-review.sh`, `~/merge-pr.sh`) | Either — Linux by default |
-| `swift build` / `swift test` | **Mac only** |
-| `xcodebuild` for iOS simulator + device destinations | **Mac only** |
-| `make cocoa`, `make ios*`, QuickLook | **Mac only** |
-| Any SPM package change (`Package.swift`, `Core/include/`) | **Mac only** for acceptance |
+| `make cocoa`, `make ios*`, QuickLook | The app, iOS and the QuickLook plugin. |
+| `make tester`, `make bootroms` | RGBDS is installed. |
+| `make sdl`, `make libretro`, `make lib` | Upstream's targets; no project uses them today. They built on the Mac on 2026-12-13 (`develop` at `6f5e957`), and SDL links Homebrew's `sdl2-compat`. `libsameboy.dylib` exports no symbols on macOS (`Makefile:388`), so use `libsameboy.a` or the SPM package. Whether to keep them, and whether to fix the dylib, are D-1 and D-7 in `docs/DECISIONS.md`. |
+| `swift build` / `swift test`, `xcodebuild` | The SPM package; see below. Any change to `Package.swift` or `Core/include/` is accepted only against an iOS destination. |
+| The SDK's harness (`../GB-SDK`) | `kwigbo-gb-sdk` moves to `../GB-SDK`; it's paused until then. Its Swift harness (`Tests/HarnessTests`, `KWIGBO_HARNESS=1`) runs **this checkout's** `build/bin/tester/sameboy_tester`, found through `SAMEBOY_FORK_DIR` or its own sibling path, which is the SDK's to update at its move. `make clean` here removes that binary; re-run `make tester`. |
+| Review panel and merge scripts | `../Agent-Manager/scripts/`, called from this repo's root. |
 
 Corollary that has already cost one release: **a macOS-host `swift build`
 does not prove iOS-buildability.** SwiftPM's resource auto-scan covers a
@@ -83,39 +118,36 @@ Address the simulator by `id=`, not by name: name-based destinations
 `xcodebuild` reports "Unable to find a device matching the provided
 destination specifier" while `simctl` still lists the device (observed
 2026-08-06, same UDID that had worked before). The failure exits non-zero
-and reads exactly like an iOS build regression, which on this lane is the
-costliest kind of false negative (the v0.1.0-spm incident's signature was
-"macOS passed, iOS broke").
+and reads exactly like an iOS build regression, which is the costliest kind
+of false negative here (the v0.1.0-spm incident's signature was "macOS
+passed, iOS broke").
 
-## Keeping the two hosts in sync
+## Working with other projects
 
-Work crosses hosts through **git, not conversation**. A merge tells the other
-host that something changed; it does not say who owns what is left. So every
-cross-host handoff is recorded in-tree:
+Other projects (RoS-Map; GB-SDK once it moves) reach this fork through
+git and through the operator, not through conversation. So every handoff is
+recorded in-tree:
 
-1. **Spec first.** Cross-lane primitives and new features need a TAD before
-   code (canon's TAD phase). Place it per canon's binary rule —
+1. **Spec first.** New features and anything another project builds on need
+   a TAD before code (canon's TAD phase). Place it per canon's binary rule —
    `<subdir>/TAD.md` when the code has one natural home, else
    `docs/tads/<feature>.md`.
-2. **Name the owner of each step.** The TAD's *Steps* table says which host
-   performs each Action and Validate. A step only one host can run must say so.
-3. **Name the consumers.** Cross-lane consumers listed in *Client review
-   status* gate the TAD — their STATUS:CLEAN is the interface contract
-   sign-off, not an informal message.
+2. **Name the owner of each step.** The TAD's *Steps* table says who
+   performs each Action and Validate: this project, another project, or the
+   operator by hand.
+3. **Name the consumers.** Consumers listed in *Client review status* gate
+   the TAD — their STATUS:CLEAN is the interface contract sign-off, not an
+   informal message.
 4. **Record follow-ups elsewhere in *Downstream commitments*.** This is how
-   work owned by another repo or host travels — it reaches the other side on
+   work owned by another repo travels — it reaches the other side on
    `git pull` instead of depending on a session that may not exist anymore.
 5. **Append to the *Progress log* when a step actually lands**, with the
    evidence (command + result). An unrecorded verification reads as still
    owed, and someone will redo it.
 
-The handoff itself is then just: merge to `develop` → other host pulls → it
-reads its own name in Steps / Downstream commitments.
-
-Cross-lane notes to Manager conventionally go in
-`agent-server-manager/feedback/`, but that directory is **gitignored and local
-to the Linux box** — anything written there from the Mac syncs nowhere. From
-the Mac, use *Downstream commitments* or route via the operator.
+Requests from other projects arrive through the operator, usually as a
+handoff file they point to. Replies go back the same way, or as comments on
+the PR.
 
 ## Guardrails
 
