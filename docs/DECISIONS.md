@@ -8,12 +8,20 @@ Read this first. Protocol: "Decisions" in
 
 ### D-1: What happens to the Linux-only build targets now the Linux box is gone?
 - **Status:** open
-- **Recommendation:** Keep all three as Mac targets. On 2026-12-13, `make sdl`, `make libretro` and `make lib` all built on the Mac (`develop` at `6f5e957`):
-  - the SDL frontend links Homebrew's `sdl2-compat`;
-  - the libretro core exports its 26 `retro_*` entry points;
-  - `libsameboy.a` exports the core API.
+- **Recommendation:** Leave them in the tree, but don't treat them as ours to keep working.
+  - **No project needs them today.**
+    - `make sdl` is a second desktop frontend; the operator and RoS-Map use the Cocoa app.
+    - `make libretro` is a core for RetroArch, which nothing here uses.
+    - `make lib` (libsameboy) was meant for the SDK's Phase 3, which now points at the SPM package instead (D-2).
+    - The SDK uses `make tester`, and GB-Editor-iOS uses the SPM package.
+  - **They're upstream's.** They arrive with every sync, and removing them would make each sync conflict.
+  - **They build on the Mac.** On 2026-12-13, at `develop` `6f5e957`, all three built:
+    - the SDL frontend links Homebrew's `sdl2-compat`;
+    - the libretro core exports its 26 `retro_*` entry points;
+    - `libsameboy.a` exports the core API.
 
-  The one defect is that `libsameboy.dylib` exports nothing on macOS (D-7). CLAUDE.md now lists the three as Mac targets.
+    The one defect is that `libsameboy.dylib` exports nothing on macOS (D-7).
+  - So: no checks for them, no fixes unless a project needs one, and CLAUDE.md lists them as building on the Mac, not as supported.
 - **Resolution:** —
 - **Source:** portable-layout move, 2026-12-13
 
@@ -22,21 +30,6 @@ Read this first. Protocol: "Decisions" in
 - **Recommendation:** Drop the Python `ctypes` plan in ROADMAP.md, which was written before the harness moved to Swift. If the SDK ever needs the core in-process, it should link the `SameBoyCore` SPM package from its Swift harness. Until then, it keeps driving `sameboy_tester` as it does now. Not `libsameboy.dylib`, which doesn't export its API on macOS (D-7). Settle it with GB-SDK when it's onboarded. Refresh LIBSAMEBOY.md only if this goes the libsameboy way.
 - **Resolution:** —
 - **Source:** ROADMAP.md, 2026-12-02
-
-### D-3: What happens to the branch `saved/frame-recording-checks`?
-- **Status:** open
-- **Recommendation:** Delete it. It points at `c0da50b`, a commit from #22's branch. `develop` holds all of it plus the Step 3 log entry: `git diff c0da50b develop` changes only `docs/tads/frame-recording.md`, adding 12 lines. So nothing would be lost.
-- **Resolution:** —
-- **Source:** portable-layout Step 2, 2026-12-13
-
-### D-4: Submit the three upstream fixes to LIJI32/SameBoy?
-- **Status:** open since 2026-12-01 (#13 since 2026-10-25)
-- **Recommendation:** Review each review-only PR and say go for each. On go, I open it to `LIJI32/SameBoy:master` from the same branch and close the internal PR (D-0).
-  - **#13:** DMG length timers survive NR52 power-off. Real-DMG evidence; on no branch of ours.
-  - **#15:** Cocoa registers defaults before launch documents open. Already on `develop` via #16.
-  - **#17:** turning bounce emulation off cancels pending bounces. A headless harness showed 10/20 before and 20/20 after. It closes the remote-control TAD's D7 known limit.
-- **Resolution:** —
-- **Source:** PRs #13, #15, #17
 
 ### D-5: Cut a new `-spm` tag?
 - **Status:** open
@@ -58,9 +51,12 @@ Read this first. Protocol: "Decisions" in
 
 ## Resolved
 
+### D-4: Submit the three upstream fixes to LIJI32/SameBoy?
+- **Status:** resolved
+- **Recommendation:** Review each review-only PR and say go for each; on go, open it to `LIJI32/SameBoy:master` from the same branch and close the internal PR.
+- **Resolution:** On hold till further notice (operator, 2026-12-13). #13, #15 and #17 stay open as review-only PRs, and their `feature/*` branches stay. Nothing is submitted upstream until the operator says so.
+- **Source:** PRs #13, #15, #17
+
 ## Resolved and built
 
-### D-0: Upstream fixes go through review-only PRs that stay open as "DO NOT MERGE"
-- **Status:** built
-- **Resolution:** Confirmed (operator, 2026-12-01). A fix with an upstream story is cut from `master` and opened against our `master` as "[DO NOT MERGE — upstream review] …" so the operator can review the change set. It's never merged here. On the operator's go it's opened to `LIJI32/SameBoy` from the same branch, and the internal PR is closed. #13, #15 and #17 are in that state (D-4).
-- **Source:** open PRs, 2026-12-13
+None waiting: D-0 and D-3 are in [`decisions/archive/fork-housekeeping.md`](decisions/archive/fork-housekeeping.md).
