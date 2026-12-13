@@ -14,6 +14,16 @@ Read this first. Protocol: "Decisions" in
 
 ## Resolved
 
+### D-8: Who builds `SameBoy.app` for RoS-Map's play sessions, from which branch, and where?
+- **Status:** resolved; a standing arrangement
+- **Recommendation:** SameBoy builds it, from `develop`, into a folder of its own, and RoS-Map only opens it. Why `develop` and not `next` (RoS-Map asked for `next`): `next` carries work not yet reviewed, and the port, watch mode and recording (#14, #21, #22) are all on `develop`. Why a folder of its own: SameBoy's own `make cocoa` runs write `build/bin/SameBoy.app`, and they mustn't change the app RoS-Map is playing with. The alternative, RoS-Map building into its own `build/`, would build whatever is in this working tree, unreviewed edits included.
+- **Resolution:** Yes, as recommended (operator, 2026-12-13). For RoS-Map:
+  - **Who builds:** SameBoy, in this checkout, with `make cocoa BIN=build/ros-map/bin OBJ=build/ros-map/obj`. RoS-Map never builds in or writes to `../SameBoy`.
+  - **Branch:** `develop`. Rebuilt after each merge to `develop` that touches the port, watch mode or recording, and after any `make clean` (which deletes all of `build/`).
+  - **Path:** `../SameBoy/build/ros-map/bin/SameBoy.app`, from RoS-Map's root.
+  - **Current build:** `develop` at `a8b6719`, 2026-12-13; no errors or warnings, ad-hoc signed. The app's code is in `Contents/Library/QuickLook/SameBoy.qlgenerator/Contents/MacOS/SameBoy.dylib`, which the small `Contents/MacOS/SameBoy` re-exports (upstream's layout), and the `GBRemoteControlPort` default is in it. Not launched here: the port's first live check is RoS-Map's first session.
+- **Source:** RoS-Map's request (its D-4), relayed 2026-12-13
+
 ### D-4: Submit the three upstream fixes to LIJI32/SameBoy?
 - **Status:** resolved
 - **Recommendation:** Review each review-only PR and say go for each. On go, open it to `LIJI32/SameBoy:master` from the same branch and close the internal PR.
