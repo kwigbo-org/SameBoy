@@ -1,7 +1,8 @@
 # SameBoy: decisions
 
 Read this first. Protocol: "Decisions" in
-[`../Agent-Manager/CODE_REVIEW_PROCESS.md`](../../Agent-Manager/CODE_REVIEW_PROCESS.md).
+[`../../Agent-Manager/CODE_REVIEW_PROCESS.md`](../../Agent-Manager/CODE_REVIEW_PROCESS.md)
+(from this file; `../Agent-Manager/…` from the repo root).
 
 ## Open
 
