@@ -95,6 +95,7 @@ mentions of it are history.
 | `make sdl`, `make libretro`, `make lib` | Upstream's targets; no project uses them today. They built on the Mac on 2026-12-13 (`develop` at `6f5e957`), and SDL links Homebrew's `sdl2-compat`. `libsameboy.dylib` exports no symbols on macOS (`Makefile:388`), so use `libsameboy.a` or the SPM package. They stay in the tree, unsupported: no checks for them, and no fixes unless a project needs one (D-1). The dylib stays as it is until a project needs it (D-7). |
 | `swift build` / `swift test`, `xcodebuild` | The SPM package; see below. Any change to `Package.swift` or `Core/include/` is accepted only against an iOS destination. |
 | The SDK's harness (`../GB-SDK`) | `kwigbo-gb-sdk` moves to `../GB-SDK`; it's paused until then. Its Swift harness (`Tests/HarnessTests`, `KWIGBO_HARNESS=1`) runs **this checkout's** `build/bin/tester/sameboy_tester`, found through `SAMEBOY_FORK_DIR` or its own sibling path, which is the SDK's to update at its move. `make clean` here removes that binary; re-run `make tester`. |
+| RoS-Map's play app | `make cocoa BIN=build/ros-map/bin OBJ=build/ros-map/obj` from `develop`; RoS-Map opens `build/ros-map/bin/SameBoy.app` (D-8). Rebuild after a merge that touches the port, watch mode or recording, and after any `make clean`. |
 | Review panel and merge scripts | `../Agent-Manager/scripts/`, called from this repo's root. |
 
 Corollary that has already cost one release: **a macOS-host `swift build`
