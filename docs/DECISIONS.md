@@ -34,4 +34,10 @@ Read this first. Protocol: "Decisions" in
 
 ## Resolved and built
 
-None waiting: D-0, D-1, D-3 and D-6 are in [`decisions/archive/fork-housekeeping.md`](decisions/archive/fork-housekeeping.md).
+None.
+
+---
+
+## Archive
+
+- [Fork housekeeping](decisions/archive/fork-housekeeping.md): D-0, D-1, D-3, D-6.
