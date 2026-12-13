@@ -8,8 +8,20 @@ Built decisions about how the fork is run. The open and recent ones are in
 - **Resolution:** Confirmed (operator, 2026-12-01). A fix with an upstream story is cut from `master` and opened against our `master` as "[DO NOT MERGE — upstream review] …" so the operator can review the change set. It's never merged here. On the operator's go it's opened to `LIJI32/SameBoy` from the same branch, and the internal PR is closed. #13, #15 and #17 are in that state, on hold (D-4).
 - **Source:** open PRs, 2026-12-13
 
+### D-1: What happens to the Linux-only build targets now the Linux box is gone?
+- **Status:** built
+- **Recommendation:** Leave `make sdl`, `make libretro` and `make lib` in the tree, unsupported. No project uses them. They're upstream's, so removing them would make every sync conflict. All three built on the Mac on 2026-12-13 at `develop` `6f5e957`.
+- **Resolution:** Agreed (operator, 2026-12-13). No checks for them, and no fixes unless a project needs one. CLAUDE.md's "Build host" table says so.
+- **Source:** portable-layout move, 2026-12-13
+
 ### D-3: What happens to the branch `saved/frame-recording-checks`?
 - **Status:** built
 - **Recommendation:** Delete it: `develop` held all of it (`c0da50b`) plus the Step 3 log entry.
 - **Resolution:** Delete, and clean up branches that aren't needed (operator, 2026-12-13). Done the same day. It was a local branch only. The branches left on GitHub are all needed: `master`, `develop`, `next`, and the three `feature/*` branches behind the on-hold upstream PRs (D-4).
 - **Source:** portable-layout Step 2, 2026-12-13
+
+### D-6: Should an already-open document take the remote-control port when it frees up?
+- **Status:** built
+- **Recommendation:** Leave it as built: per the remote-control TAD's D9, only a newly opened document claims a free port. Taking it over from an open window would make the holder unpredictable when several are open.
+- **Resolution:** Leave it (operator, 2026-12-13).
+- **Source:** RoS-Map's watch-mode Step 2 note, 2026-12-03
