@@ -2,7 +2,7 @@
 
 Fork-specific work tracked here. Upstream sync flows through periodic `Branch sync` merges (see git log); items below should not regress on sync.
 
-> **2026-12-02: the SDK harness is Swift now.** kwigbo-gb-sdk ported it from Python to Swift and retired the Python (kwigbo-gb-sdk #578, 2026-10-12). The harness is now `Tests/HarnessTests/Harness.swift`, `HarnessEnv.swift` and `HarnessTools.swift`, run with `KWIGBO_HARNESS=1`. It still drives `sameboy_tester` through its CLI flags, so Phase 1's Tester-flag items are unaffected. References below to `harness.py`, pytest or Python are the pre-port design. Phase 3's mechanism was re-decided on 2026-12-14 (D-2 in [docs/DECISIONS.md](docs/DECISIONS.md)): the Python `ctypes` plan is dropped; see Phase 3.
+> **2026-12-02: the SDK harness is Swift now.** kwigbo-gb-sdk ported it from Python to Swift and retired the Python (kwigbo-gb-sdk #578, 2026-10-12). The harness is now `Tests/HarnessTests/Harness.swift`, `HarnessEnv.swift` and `HarnessTools.swift`, run with `KWIGBO_HARNESS=1`. It still drives `sameboy_tester` through its CLI flags, so Phase 1's Tester-flag items are unaffected. References below to `harness.py`, pytest or Python are the pre-port design. Phase 3's mechanism was re-decided on 2026-12-14 (D-2, archived in [docs/decisions/archive/fork-housekeeping.md](docs/decisions/archive/fork-housekeeping.md)): the Python `ctypes` plan is dropped; see Phase 3.
 
 ---
 
@@ -104,7 +104,7 @@ Same mechanism captures any of these; the user picks the watch list per bug clas
 
 ## Phase 3 — the core in-process (gated, additive)
 
-Decided 2026-12-14 (D-2 in [docs/DECISIONS.md](docs/DECISIONS.md)): if the SDK's Swift harness ever needs the core in-process, it links this fork's `SameBoyCore` SPM package ([Package.swift](Package.swift), [SPM/TAD.md](SPM/TAD.md)). Not a Python `ctypes` binding, which predates the harness's move to Swift, and not `libsameboy.dylib`, which exports no symbols on macOS (D-7). Until then the harness keeps driving `sameboy_tester`. **Additive, not replacement** — [Tester/main.c](Tester/main.c) remains the shell-friendly entry for CI smoke and standalone use. The details are settled with GB-SDK when it's onboarded.
+Decided 2026-12-14 (D-2, archived in [docs/decisions/archive/fork-housekeeping.md](docs/decisions/archive/fork-housekeeping.md)): if the SDK's Swift harness ever needs the core in-process, it links this fork's `SameBoyCore` SPM package ([Package.swift](Package.swift), [SPM/TAD.md](SPM/TAD.md)). Not a Python `ctypes` binding, which predates the harness's move to Swift, and not `libsameboy.dylib`, which exports no symbols on macOS (D-7). Until then the harness keeps driving `sameboy_tester`. **Additive, not replacement** — [Tester/main.c](Tester/main.c) remains the shell-friendly entry for CI smoke and standalone use. The details are settled with GB-SDK when it's onboarded.
 
 The public API audit of 2026-05-17 in [LIBSAMEBOY.md](LIBSAMEBOY.md) still lists the calls below; its `lib`-target build steps and `ctypes` rationale are the dropped plan.
 
