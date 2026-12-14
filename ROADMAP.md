@@ -2,7 +2,7 @@
 
 Fork-specific work tracked here. Upstream sync flows through periodic `Branch sync` merges (see git log); items below should not regress on sync.
 
-> **2026-12-02: the SDK harness is Swift now.** kwigbo-gb-sdk ported it from Python to Swift and retired the Python (kwigbo-gb-sdk #578, 2026-10-12). The harness is now `Tests/HarnessTests/Harness.swift`, `HarnessEnv.swift` and `HarnessTools.swift`, run with `KWIGBO_HARNESS=1`. It still drives `sameboy_tester` through its CLI flags, so Phase 1's Tester-flag items are unaffected. References below to `harness.py`, pytest or Python are the pre-port design. Phase 3's mechanism (a Python `ctypes` harness over `libsameboy`) needs re-deciding with the SDK lane. A Swift harness could link the core directly, for example through this fork's `SameBoyCore` SPM package.
+> **2026-12-02: the SDK harness is Swift now.** kwigbo-gb-sdk ported it from Python to Swift and retired the Python (kwigbo-gb-sdk #578, 2026-10-12). The harness is now `Tests/HarnessTests/Harness.swift`, `HarnessEnv.swift` and `HarnessTools.swift`, run with `KWIGBO_HARNESS=1`. It still drives `sameboy_tester` through its CLI flags, so Phase 1's Tester-flag items are unaffected. References below to `harness.py`, pytest or Python are the pre-port design. Phase 3's mechanism was re-decided on 2026-12-14 (D-2 in [docs/DECISIONS.md](docs/DECISIONS.md)): the Python `ctypes` plan is dropped; see Phase 3.
 
 ---
 
@@ -102,11 +102,11 @@ Same mechanism captures any of these; the user picks the watch list per bug clas
 
 ---
 
-## Phase 3 — libsameboy migration (gated, additive)
+## Phase 3 — the core in-process (gated, additive)
 
-A future `libsameboy_harness.py` using Python `ctypes` against the Makefile's `lib` target, which emits `libsameboy.{so,dylib,dll,a}` plus cppp-cleaned public headers in [build/include/](build/include/). **Additive, not replacement** — [Tester/main.c](Tester/main.c) remains the shell-friendly entry for CI smoke and standalone use.
+Decided 2026-12-14 (D-2 in [docs/DECISIONS.md](docs/DECISIONS.md)): if the SDK's Swift harness ever needs the core in-process, it links this fork's `SameBoyCore` SPM package ([Package.swift](Package.swift), [SPM/TAD.md](SPM/TAD.md)). Not a Python `ctypes` binding, which predates the harness's move to Swift, and not `libsameboy.dylib`, which exports no symbols on macOS (D-7). Until then the harness keeps driving `sameboy_tester`. **Additive, not replacement** — [Tester/main.c](Tester/main.c) remains the shell-friendly entry for CI smoke and standalone use. The details are settled with GB-SDK when it's onboarded.
 
-Substrate verified 2026-05-17 — see [LIBSAMEBOY.md](LIBSAMEBOY.md) for the audited public API surface, the `cppp` build prereq (with its silent-failure footgun), and the `ctypes` binding rationale.
+The public API audit of 2026-05-17 in [LIBSAMEBOY.md](LIBSAMEBOY.md) still lists the calls below; its `lib`-target build steps and `ctypes` rationale are the dropped plan.
 
 ### Capabilities only this phase unlocks
 
@@ -121,7 +121,7 @@ When CPU register watches or screen hashes are actively wanted within 2–3 PRs.
 
 ### Costs identified at decision time (do not lose these on revisit)
 
-- **Subprocess isolation is load-bearing today.** Each `subprocess.run` gives per-test state isolation, kill-on-timeout (Python threading does this poorly), and pytest-xdist parallelism without thread-safety worries. In-process imports those as our problems.
+- **Subprocess isolation is load-bearing today.** Each `sameboy_tester` run gives per-test state isolation, kill-on-timeout, and parallel tests without thread-safety worries. In-process imports those as our problems. (Written for the Python harness; it holds for the Swift one.)
 - **Tester/main.c is not deprecated.** Shell-friendly entry stays. Migration is additive.
 - **Subprocess overhead is not the bottleneck.** ~30 ms × 6 golden tests = 180 ms; `GB_run_frame` itself dominates wall clock. Speed alone does not justify migration.
 
@@ -130,10 +130,10 @@ When CPU register watches or screen hashes are actively wanted within 2–3 PRs.
 Verified 2026-05-17 against [Core/debugger.h](Core/debugger.h): the public lib surface does **not** expose `GB_set_breakpoint`. What's available:
 
 - `GB_debugger_break(gb)` — immediate halt, not symbol-conditional
-- `GB_debugger_execute_command(gb, "breakpoint Label")` — REPL-string interface, fragile from Python
+- `GB_debugger_execute_command(gb, "breakpoint Label")` — REPL-string interface, fragile from a harness
 - `GB_debugger_evaluate(gb, expr, ...)` — runtime expression eval
 
-So even after a libsameboy migration, "stop at symbol" from Python means either a PC-peek loop after each frame, or shoving REPL strings through `execute_command`. Symbol-conditional halt belongs in Tester (Phase 1.3) regardless.
+Through the `SameBoyCore` SPM package (the D-2 route) none of these exist: it's built with `GB_DISABLE_DEBUGGER` ([Package.swift](Package.swift), [Core/include/SameBoyCore.h](Core/include/SameBoyCore.h)). The calls in "Capabilities" above are outside that block in [Core/gb.h](Core/gb.h) and stay available. Through a full `libsameboy` build, "stop at symbol" from the harness would mean either a PC-peek loop after each frame, or shoving REPL strings through `execute_command`. Symbol-conditional halt belongs in Tester (Phase 1.3) regardless.
 
 ---
 
