@@ -6,11 +6,7 @@ Read this first. Protocol: "Decisions" in
 
 ## Open
 
-### D-2: How does Phase 3 (the SDK harness over libsameboy) work now the harness is Swift?
-- **Status:** open, waiting on GB-SDK's onboarding
-- **Recommendation:** Drop the Python `ctypes` plan in ROADMAP.md, which was written before the harness moved to Swift. If the SDK ever needs the core in-process, it should link the `SameBoyCore` SPM package from its Swift harness. Until then, it keeps driving `sameboy_tester` as it does now. Not `libsameboy.dylib`, which doesn't export its API on macOS (D-7). Settle it with GB-SDK when it's onboarded. Refresh LIBSAMEBOY.md only if this goes the libsameboy way.
-- **Resolution:** —
-- **Source:** ROADMAP.md, 2026-12-02
+None.
 
 ## Resolved
 
@@ -44,7 +40,12 @@ Read this first. Protocol: "Decisions" in
 
 ## Resolved and built
 
-None.
+### D-2: How does Phase 3 (the SDK harness over libsameboy) work now the harness is Swift?
+- **Status:** built (docs); archive on the next pass
+- **Recommendation:** Drop the Python `ctypes` plan in ROADMAP.md, which was written before the harness moved to Swift. If the SDK ever needs the core in-process, it should link the `SameBoyCore` SPM package from its Swift harness. Until then, it keeps driving `sameboy_tester` as it does now. Not `libsameboy.dylib`, which doesn't export its API on macOS (D-7). Settle it with GB-SDK when it's onboarded. Refresh LIBSAMEBOY.md only if this goes the libsameboy way.
+- **Resolution:** Agreed, as recommended (operator, 2026-12-14).
+- **Built:** ROADMAP.md's Phase 3 now names the SPM route, and LIBSAMEBOY.md's banner says the `ctypes` plan is dropped and its refresh waits on a `libsameboy` consumer. Found while doing it: the SPM package is built with `GB_DISABLE_DEBUGGER`, so `GB_debugger_*` isn't available in-process; the four calls Phase 3 lists (registers, direct access, pixels, execution callback) are. GB-SDK is told through `../handoffs/GB-SDK/`, for its onboarding.
+- **Source:** ROADMAP.md, 2026-12-02
 
 ---
 
