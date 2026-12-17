@@ -179,29 +179,35 @@ static __weak GBRemoteControl *portHolder;
 {
     if (!_frameEnded) return;
     _frameEnded = false;
-    [_lock lock];
-    _frames++;
-    if (_waiting && !--_waitRemaining) {
-        // A WAIT or STEP completed; after a STEP the loop holds again (D8)
-        _waiting = false;
-        [self updateHoldLocked];
-        [self appendReplyLocked:[self frameReplyLocked]];
-        [self wake]; // Even if nothing else is queued behind it
+    /* The emulation thread never drains a pool of its own, so without this every
+       command's autoreleased words, replies and data would live until the window closes. */
+    @autoreleasepool {
+        [_lock lock];
+        _frames++;
+        if (_waiting && !--_waitRemaining) {
+            // A WAIT or STEP completed; after a STEP the loop holds again (D8)
+            _waiting = false;
+            [self updateHoldLocked];
+            [self appendReplyLocked:[self frameReplyLocked]];
+            [self wake]; // Even if nothing else is queued behind it
+        }
+        [self executeQueueLocked:gb];
+        [_lock unlock];
     }
-    [self executeQueueLocked:gb];
-    [_lock unlock];
 }
 
 - (bool)waitIfPaused:(GB_gameboy_t *)gb
 {
     if (!_holdLoop) return false;
-    [_lock lock];
-    if (_remotePaused && !_waiting) {
-        [_lock waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    @autoreleasepool { // As in -frameBoundary:; this also frees the NSDate every 10 ms while paused
+        [_lock lock];
+        if (_remotePaused && !_waiting) {
+            [_lock waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        }
+        // Paused at a frame boundary, so commands (READs, KEYS, STEP, RESUME) run here (D7, D8)
+        [self executeQueueLocked:gb];
+        [_lock unlock];
     }
-    // Paused at a frame boundary, so commands (READs, KEYS, STEP, RESUME) run here (D7, D8)
-    [self executeQueueLocked:gb];
-    [_lock unlock];
     return true;
 }
 
@@ -239,7 +245,7 @@ static __weak GBRemoteControl *portHolder;
 
 - (void)socketThread
 {
-    while (!_closing) {
+    while (!_closing) @autoreleasepool { // Drained every pass: an NSThread has no run loop to do it
         struct pollfd fds[3] = {
             {.fd = _listenFD, .events = POLLIN},
             {.fd = _wakeFDs[0], .events = POLLIN},
