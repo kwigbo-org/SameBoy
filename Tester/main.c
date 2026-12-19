@@ -684,8 +684,10 @@ static void handle_buttons(GB_gameboy_t *gb)
 
 }
 
-/* The screen as it is now, in the run's picture format (.bmp, or .tga with --tga) */
-static void write_picture(GB_gameboy_t *gb, FILE *f)
+/* The screen as it is now, in the run's picture format (.bmp, or .tga with
+   --tga). Returns false if a write failed; the run's own last picture ignores
+   that, as it always has. */
+static bool write_picture(GB_gameboy_t *gb, FILE *f)
 {
     if (use_tga) {
         tga_header[0xC] = GB_get_screen_width(gb);
@@ -702,6 +704,7 @@ static void write_picture(GB_gameboy_t *gb, FILE *f)
         fwrite(&bmp_header, 1, sizeof(bmp_header), f);
     }
     fwrite(&bitmap, 1, sizeof(bitmap[0]) * GB_get_screen_width(gb) * GB_get_screen_height(gb), f);
+    return !ferror(f);
 }
 
 /* --screenshot-frames: runs on every vblank callback, before anything else
@@ -721,12 +724,16 @@ static void screenshot_vblank(GB_gameboy_t *gb, GB_vblank_type_t type)
         char path[sizeof(shots_base) + 32];
         snprintf(path, sizeof(path), "%s.%u.%s", shots_base, v, use_tga? "tga" : "bmp");
         FILE *f = fopen(path, "wb");
-        if (!f) {
+        bool written = f && write_picture(gb, f);
+        if (f && fclose(f) != 0) {
+            written = false;
+        }
+        if (!written) {
+            /* Not counted, so D8 fails the run: a picture that didn't reach
+               the disk must never read as a pass */
             fprintf(stderr, "screenshot-frames: can't write '%s'\n", path);
         }
         else {
-            write_picture(gb, f);
-            fclose(f);
             shots_written++;
             const char *name = strrchr(path, '/');
 #ifdef _WIN32
@@ -1397,12 +1404,20 @@ int main(int argc, char **argv)
         }
 
         if (shots_index) {
-            fclose(shots_index);
+            bool index_ok = !ferror(shots_index);
+            if (fclose(shots_index) != 0) {
+                index_ok = false;
+            }
             shots_index = NULL;
-            /* D8: a run that ended before the range was covered must not pass */
+            /* D8: a run that ended before the range was covered, or whose
+               pictures or index didn't reach the disk, must not pass */
             unsigned wanted = shots_last - shots_first + 1;
             if (shots_written < wanted) {
                 fprintf(stderr, "screenshot-frames: wrote %u of %u\n", shots_written, wanted);
+                shots_short = true;
+            }
+            if (!index_ok) {
+                fprintf(stderr, "screenshot-frames: the picture index couldn't be written\n");
                 shots_short = true;
             }
         }

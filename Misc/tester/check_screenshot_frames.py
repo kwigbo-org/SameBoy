@@ -153,6 +153,12 @@ def main():
     check("4) a range past --length exits 1",
           r.returncode == 1 and "screenshot-frames: wrote 0 of 11" in r.stderr,
           "exit %d, stderr tail %r" % (r.returncode, r.stderr.strip().splitlines()[-1:]))
+    folder, path = fresh_rom(work, rom, "unwritable")
+    os.makedirs(os.path.join(folder, "probe.150.bmp"))  # a folder where picture 150 should go
+    r = run([tester, "--dmg", "--length", "4", "--screenshot-frames", "140-160", path], folder)
+    check("4) a picture that can't be written fails the run",
+          r.returncode == 1 and "can't write" in r.stderr and "wrote 20 of 21" in r.stderr,
+          "exit %d, stderr tail %r" % (r.returncode, r.stderr.strip().splitlines()[-2:]))
     r = run([tester, "--dmg", "--jobs", "2", "--screenshot-frames", "0-1", path], folder)
     check("4) --jobs 2 is refused", r.returncode == 1 and "incompatible with --jobs" in r.stderr)
     for bad in ("5-3", "abc", "0-3600", "1-", "-1", "1-2x"):

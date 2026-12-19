@@ -95,3 +95,6 @@ A script line: `120 poke 0xFF05 0xC0`.
     8. `poke 0xFF05 0x42` at 80 with the timer stopped: `0x42` from row 81 on.
   - The drift D1 rests on, measured: at video frame 1,099 the tester's counter is at 1,104 (ratio 1.0046; 140,448 ÷ 139,810 = 1.00456).
 - 2026-12-19: for Step 3, the PR's tester is built where GB-SDK's harness runs it, `build/bin/tester/sameboy_tester`, with `make tester CONF=release OBJ=build/obj-tester-release` (its own object folder, since `OBJ` is shared between `CONF`s). The same 22 checks pass on it, check 5 included. The previous build (1 December, a debug build) is kept in the session's scratchpad.
+- 2026-12-19: full panel round 1 on the code, at `0fd0195`: CLEAN, 3 of 4. Codex's dissent:
+  - **Medium, fixed:** a picture or index write that failed was still counted, so a full disk could pass. `write_picture()` now reports `ferror`; a picture counts only if its write and close succeeded, and a failed index marks the run short (D8). New check 4: a folder in picture 150's place gives exit 1 and `wrote 20 of 21`. 23 checks pass, on the debug and the release build.
+  - **Low, kept:** `poke` ignores words after its value, as `press` and `release` always have.
