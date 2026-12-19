@@ -1,63 +1,20 @@
 # SameBoy (kwigbo-org fork) — agent working notes
 
-Anchor doc for any Claude Code session working in this repo. Read this
-before assuming a workflow rule — including the rule that this file is not
-itself canonical (see below).
+@../Agent-Manager/CODE_REVIEW_PROCESS.md
+
+The line above imports Manager's process doc, the one rule book for every
+project (D-64 in Manager's decisions). It covers the layout, the hook,
+Manager's scripts, handoffs, decisions and the reply rule, TADs, the review
+panel and the merge gates. **Everything below is SameBoy's own:** the fork's
+branch model, its builds, how it serves other projects, and its guardrails.
+The process doc wins on any conflict.
+
+**Re-read the process doc when the operator names one of its rules.** A long
+session holds the copy it loaded at its start.
 
 **Start here:** read [`docs/DECISIONS.md`](docs/DECISIONS.md) first, ahead of
 any conversation summary. It's the record of what the operator has decided
 and what is waiting on them.
-
-## Canonical process docs
-
-The source of truth for the review and merge workflow, and for how projects
-work together, lives in Manager's repo, `Agent-Manager`, beside this one in
-`~/Documents/LLM-Projects/`:
-
-| Doc | Covers |
-|---|---|
-| [`../Agent-Manager/CODE_REVIEW_PROCESS.md`](../Agent-Manager/CODE_REVIEW_PROCESS.md) | Layout, decisions, TAD phase, reviewer panel and tiers, majority-vote marker, iteration discipline, lane review, merge gates |
-| [`../Agent-Manager/CLAUDE.md`](../Agent-Manager/CLAUDE.md) | What Manager owns, and the shared scripts and settings |
-
-**Re-read the canon at the moment a rule is invoked.** Do not act on a cached
-summary — panel composition, majority threshold, and merge gates have all
-changed before. That warning applies to this file too: everything below is a
-fork-local convenience, and the canon wins on any conflict.
-
-### Manager's scripts and the hook
-
-Call Manager's scripts where they live, from this repo's root:
-
-```sh
-../Agent-Manager/scripts/code-review.sh --pr <N>          # add --lite for routine PRs
-MERGE_PR_BASE=develop MERGE_PR_HEAD=next ../Agent-Manager/scripts/merge-pr.sh <N>
-../Agent-Manager/scripts/resolve-pr-comments.sh …
-../Agent-Manager/scripts/lane-review.sh …
-```
-
-The shared settings' hook refuses any other form: a call after `cd`, a call
-from a subfolder, or a copy of a script. It also refuses compound commands
-(`&&`, `||`, `;`, pipes, background `&`, `bash -c`), so run one command per
-call and use `git -C <path>` instead of `cd`. Projects can't write into
-Manager's folder. Notes for Manager go through the operator.
-
-`.claude/settings.json` is a link to the shared settings
-(`../../Agent-Manager/settings/project.json`), and `.claude/settings.local.json`
-holds this repo's own approvals. Both are in `.gitignore`.
-
-### Decisions (summary; see "Decisions" in the canon)
-
-- **`docs/DECISIONS.md`** holds each decision as a question, a
-  recommendation and a resolution, grouped Open / Resolved / Resolved and
-  built. Built entries move to `docs/decisions/archive/`.
-- **Stop and surface:** when the operator's intent is unclear, or a choice
-  changes direction, scope, a guardrail or another project's work, add an
-  open entry with a recommendation, ask, and stop that thread.
-- **The reply rule:** every message to the operator ends either with one
-  line, "Nothing needed from you", or with a separate "Needs you" block,
-  last: the question, the recommendation, and exactly what to reply.
-- **The task list:** for work of more than one step, keep the session's
-  task list current.
 
 ## Branch model (fork shape — differs from standard kwigbo repos)
 
@@ -78,9 +35,9 @@ Merge requires the fork-mode env vars — without them `merge-pr.sh` defaults to
 MERGE_PR_BASE=develop MERGE_PR_HEAD=next ../Agent-Manager/scripts/merge-pr.sh <PR>
 ```
 
-`gh pr create` on a fork defaults to **upstream** (`LIJI32/SameBoy`). Confirm
-`git config remote.origin.gh-resolved` is `base` before diagnosing this as a
-token problem.
+`gh pr create` on a fork defaults to **upstream** (`LIJI32/SameBoy`). Always
+pass `--repo kwigbo-org/SameBoy` to `gh`. (The hook refuses `git config`
+reads, so checking `remote.origin.gh-resolved` isn't an option.)
 
 ## Build host
 
@@ -125,14 +82,15 @@ passed, iOS broke").
 
 ## Working with other projects
 
-Other projects (RoS-Map; GB-SDK once it moves) reach this fork through
-git and through the operator, not through conversation. So every handoff is
-recorded in-tree:
+Other projects use this fork: RoS-Map and GB-AI-Player (the remote-control
+port and the app SameBoy builds for them, D-8), GB-SDK (the tester) and
+GB-Suite (the SPM package). They reach it through git and through notes, not
+through conversation. So every handoff is recorded in-tree:
 
 1. **Spec first.** New features and anything another project builds on need
-   a TAD before code (canon's TAD phase). Place it per canon's binary rule —
-   `<subdir>/TAD.md` when the code has one natural home, else
-   `docs/tads/<feature>.md`.
+   a TAD before code ("Technical Approach Document (TAD) phase" in the process
+   doc). Place it per "Filename and placement": `<subdir>/TAD.md` when the
+   code has one natural home, else `docs/tads/<feature>.md`.
 2. **Name the owner of each step.** The TAD's *Steps* table says who
    performs each Action and Validate: this project, another project, or the
    operator by hand.
@@ -146,9 +104,9 @@ recorded in-tree:
    evidence (command + result). An unrecorded verification reads as still
    owed, and someone will redo it.
 
-Requests from other projects arrive through the operator, usually as a
-handoff file they point to. Replies go back the same way, or as comments on
-the PR.
+Requests from other projects arrive as notes in `../handoffs/SameBoy/`
+("Handoffs" in the process doc). Replies go as notes in the sender's inbox,
+or as comments on the PR.
 
 ## Guardrails
 
