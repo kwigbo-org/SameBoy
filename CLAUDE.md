@@ -87,7 +87,9 @@ passed, iOS broke").
 Other projects use this fork: RoS-Map and GB-AI-Player (the remote-control
 port and the app SameBoy builds for them, D-8), GB-SDK (the tester) and
 GB-Suite (the SPM package). They reach it through git and through notes, not
-through conversation. So what is agreed is recorded in-tree, in the TAD:
+through conversation. So what is agreed is recorded in-tree: a feature or
+interface another project builds on goes in its TAD, as below; anything else
+goes in `docs/DECISIONS.md` (as D-8 did) or a commit.
 
 1. **Spec first.** New features and anything another project builds on need
    a TAD before code ("Technical Approach Document (TAD) phase" in the process
