@@ -35,9 +35,11 @@ Merge requires the fork-mode env vars — without them `merge-pr.sh` defaults to
 MERGE_PR_BASE=develop MERGE_PR_HEAD=next ../Agent-Manager/scripts/merge-pr.sh <PR>
 ```
 
-`gh pr create` on a fork defaults to **upstream** (`LIJI32/SameBoy`). Always
-pass `--repo kwigbo-org/SameBoy` to `gh`. (The hook refuses `git config`
-reads, so checking `remote.origin.gh-resolved` isn't an option.)
+`gh pr create` on a fork can default to **upstream** (`LIJI32/SameBoy`).
+Pass `--repo kwigbo-org/SameBoy` to `gh` to be sure. If a PR call still fails
+with a token error, check `git config --get remote.origin.gh-resolved` is
+`base` (it was on 2026-12-19) before suspecting the token. The hook allows
+that `--get` form; it refuses the bare `git config <key>`.
 
 ## Build host
 
@@ -85,7 +87,7 @@ passed, iOS broke").
 Other projects use this fork: RoS-Map and GB-AI-Player (the remote-control
 port and the app SameBoy builds for them, D-8), GB-SDK (the tester) and
 GB-Suite (the SPM package). They reach it through git and through notes, not
-through conversation. So every handoff is recorded in-tree:
+through conversation. So what is agreed is recorded in-tree, in the TAD:
 
 1. **Spec first.** New features and anything another project builds on need
    a TAD before code ("Technical Approach Document (TAD) phase" in the process
@@ -104,9 +106,9 @@ through conversation. So every handoff is recorded in-tree:
    evidence (command + result). An unrecorded verification reads as still
    owed, and someone will redo it.
 
-Requests from other projects arrive as notes in `../handoffs/SameBoy/`
-("Handoffs" in the process doc). Replies go as notes in the sender's inbox,
-or as comments on the PR.
+Requests from other projects arrive as notes in `../handoffs/SameBoy/`, outside
+the repo ("Handoffs" in the process doc). A reply is a new note in the
+sender's inbox; a comment on a PR can add to it, but doesn't replace it.
 
 ## Guardrails
 
