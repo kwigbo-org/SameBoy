@@ -46,10 +46,18 @@ typedef struct {
     uint16_t addr;
 } watch_t;
 
+typedef enum {
+    SCRIPT_KEYS,       /* press / release */
+    SCRIPT_POKE,       /* poke ADDR VALUE (docs/tads/tester-frame-screenshots.md D10) */
+} script_kind_t;
+
 typedef struct {
-    unsigned frame;
-    uint8_t  buttons;  /* bitmask: bit k set ⇒ event touches GB_KEY_k */
-    bool     press;
+    unsigned      frame;
+    script_kind_t kind;
+    uint8_t       buttons;  /* SCRIPT_KEYS: bit k set ⇒ event touches GB_KEY_k */
+    bool          press;    /* SCRIPT_KEYS */
+    uint16_t      addr;     /* SCRIPT_POKE */
+    uint8_t       value;    /* SCRIPT_POKE */
 } script_event_t;
 
 static const char    *sym_filename;
@@ -62,6 +70,19 @@ static unsigned       n_watches;
 static script_event_t *script_events;
 static unsigned       n_script_events;
 static unsigned       next_script_event;
+
+/* --screenshot-frames (docs/tads/tester-frame-screenshots.md). Pictures are
+   numbered by video frame: vblank callbacks since the run started, the first
+   being 0. Not by the tester's `frames`, which counts 139,810-tick slices and
+   drifts a frame in about 220 against the video (D1). */
+#define SHOTS_MAX 3600
+static bool           shots_enabled;
+static unsigned       shots_first, shots_last;
+static unsigned       video_frames;
+static unsigned       shots_written;
+static FILE          *shots_index;
+static char           shots_base[1024];  /* the ROM's path without its extension */
+static bool           shots_short;       /* some run ended before shots_last (D8) */
 
 static const char *button_names[GB_KEY_MAX] = {
     [GB_KEY_RIGHT]  = "RIGHT",
@@ -103,6 +124,17 @@ static bool parse_button_mask(const char *s, uint8_t *out)
     return true;
 }
 
+/* "0x" or "0X", then 1-8 hex digits, no more than max. */
+static bool parse_hex_arg(const char *s, unsigned long max, unsigned long *out)
+{
+    if (s[0] != '0' || (s[1] != 'x' && s[1] != 'X') || !isxdigit((unsigned char)s[2])) return false;
+    char *end;
+    unsigned long v = strtoul(s + 2, &end, 16);
+    if (*end != '\0' || end - (s + 2) > 8 || v > max) return false;
+    *out = v;
+    return true;
+}
+
 static bool load_script_file(const char *path)
 {
     FILE *f = fopen(path, "r");
@@ -126,9 +158,13 @@ static bool load_script_file(const char *path)
         unsigned frame;
         char action[16];
         char buttons[64];
-        int matched = sscanf(p, "%u %15s %63s", &frame, action, buttons);
-        if (matched != 3) {
-            fprintf(stderr, "script '%s' line %u: expected '<frame> press|release <buttons>'\n", path, lineno);
+        char value_arg[64];
+        /* press/release take one argument (any further words are ignored, as
+           before poke existed); poke takes two. */
+        int matched = sscanf(p, "%u %15s %63s %63s", &frame, action, buttons, value_arg);
+        if (matched < 3) {
+            fprintf(stderr, "script '%s' line %u: expected '<frame> press|release <buttons>'"
+                            " or '<frame> poke 0xADDR 0xVV'\n", path, lineno);
             fclose(f); return false;
         }
         if (frame < last_frame) {
@@ -138,19 +174,36 @@ static bool load_script_file(const char *path)
         }
         last_frame = frame;
 
-        bool press;
-        if (strcasecmp(action, "press") == 0) press = true;
-        else if (strcasecmp(action, "release") == 0) press = false;
-        else {
-            fprintf(stderr, "script '%s' line %u: unknown action '%s' (expected press/release)\n",
-                    path, lineno, action);
-            fclose(f); return false;
+        script_event_t event = {.frame = frame};
+        if (strcasecmp(action, "poke") == 0) {
+            unsigned long addr, value;
+            if (matched != 4 || !parse_hex_arg(buttons, 0xFFFF, &addr) || !parse_hex_arg(value_arg, 0xFF, &value)) {
+                fprintf(stderr, "script '%s' line %u: expected '<frame> poke 0xADDR 0xVV'"
+                                " (address up to 0xFFFF, value up to 0xFF)\n", path, lineno);
+                fclose(f); return false;
+            }
+            event.kind = SCRIPT_POKE;
+            event.addr = (uint16_t)addr;
+            event.value = (uint8_t)value;
         }
+        else {
+            bool press;
+            if (strcasecmp(action, "press") == 0) press = true;
+            else if (strcasecmp(action, "release") == 0) press = false;
+            else {
+                fprintf(stderr, "script '%s' line %u: unknown action '%s' (expected press/release/poke)\n",
+                        path, lineno, action);
+                fclose(f); return false;
+            }
 
-        uint8_t mask;
-        if (!parse_button_mask(buttons, &mask)) {
-            fprintf(stderr, "script '%s' line %u: bad button list '%s'\n", path, lineno, buttons);
-            fclose(f); return false;
+            uint8_t mask;
+            if (!parse_button_mask(buttons, &mask)) {
+                fprintf(stderr, "script '%s' line %u: bad button list '%s'\n", path, lineno, buttons);
+                fclose(f); return false;
+            }
+            event.kind = SCRIPT_KEYS;
+            event.buttons = mask;
+            event.press = press;
         }
 
         if (n_script_events >= cap) {
@@ -159,7 +212,7 @@ static bool load_script_file(const char *path)
             if (!grown) { fclose(f); return false; }
             script_events = grown;
         }
-        script_events[n_script_events++] = (script_event_t){frame, mask, press};
+        script_events[n_script_events++] = event;
     }
     fclose(f);
     return true;
@@ -227,6 +280,11 @@ static void apply_scripted_input(GB_gameboy_t *_gb)
 {
     while (next_script_event < n_script_events && script_events[next_script_event].frame == frames) {
         const script_event_t *ev = &script_events[next_script_event++];
+        if (ev->kind == SCRIPT_POKE) {
+            /* The CPU's view, so an I/O register reacts as to the game's own write (D10) */
+            GB_write_memory(_gb, ev->addr, ev->value);
+            continue;
+        }
         for (int k = 0; k < GB_KEY_MAX; k++) {
             if (ev->buttons & (1u << k)) {
                 GB_set_key_state(_gb, (GB_key_t)k, ev->press);
@@ -250,6 +308,11 @@ static void dump_trace_row(GB_gameboy_t *_gb)
     if (first) fputc('.', trace_file);
     for (unsigned w = 0; w < n_watches; w++) {
         fprintf(trace_file, "\t0x%02X", GB_safe_read_memory(_gb, watches[w].addr));
+    }
+    /* D7: the video frame being drawn now, which is also the one this tester
+       frame's script events land in (they apply right after this row) */
+    if (shots_enabled) {
+        fprintf(trace_file, "\t%u", video_frames);
     }
     fputc('\n', trace_file);
 }
@@ -621,8 +684,78 @@ static void handle_buttons(GB_gameboy_t *gb)
 
 }
 
+/* The screen as it is now, in the run's picture format (.bmp, or .tga with --tga) */
+static void write_picture(GB_gameboy_t *gb, FILE *f)
+{
+    if (use_tga) {
+        tga_header[0xC] = GB_get_screen_width(gb);
+        tga_header[0xD] = GB_get_screen_width(gb) >> 8;
+        tga_header[0xE] = GB_get_screen_height(gb);
+        tga_header[0xF] = GB_get_screen_height(gb) >> 8;
+        fwrite(&tga_header, 1, sizeof(tga_header), f);
+    }
+    else {
+        (*(uint32_t *)&bmp_header[0x2]) = sizeof(bmp_header) + sizeof(bitmap[0]) * GB_get_screen_width(gb) * GB_get_screen_height(gb) + 2;
+        (*(uint32_t *)&bmp_header[0x12]) = GB_get_screen_width(gb);
+        (*(int32_t *)&bmp_header[0x16]) = -GB_get_screen_height(gb);
+        (*(uint32_t *)&bmp_header[0x22]) = sizeof(bitmap[0]) * GB_get_screen_width(gb) * GB_get_screen_height(gb) + 2;
+        fwrite(&bmp_header, 1, sizeof(bmp_header), f);
+    }
+    fwrite(&bitmap, 1, sizeof(bitmap[0]) * GB_get_screen_width(gb) * GB_get_screen_height(gb), f);
+}
+
+/* --screenshot-frames: runs on every vblank callback, before anything else
+   in vblank(). The picture is the frame just composed, line by line, so
+   mid-frame register writes show as they do on screen. */
+static void screenshot_vblank(GB_gameboy_t *gb, GB_vblank_type_t type)
+{
+    static const char *const type_names[] = {
+        [GB_VBLANK_TYPE_NORMAL_FRAME]  = "normal",
+        [GB_VBLANK_TYPE_LCD_OFF]       = "lcd_off",
+        [GB_VBLANK_TYPE_ARTIFICIAL]    = "artificial",
+        [GB_VBLANK_TYPE_REPEAT]        = "repeat",
+        [GB_VBLANK_TYPE_SKIPPED_FRAME] = "skipped", /* never: the tester sets turbo_dont_skip */
+    };
+    unsigned v = video_frames++;
+    if (v >= shots_first && v <= shots_last) {
+        char path[sizeof(shots_base) + 32];
+        snprintf(path, sizeof(path), "%s.%u.%s", shots_base, v, use_tga? "tga" : "bmp");
+        FILE *f = fopen(path, "wb");
+        if (!f) {
+            fprintf(stderr, "screenshot-frames: can't write '%s'\n", path);
+        }
+        else {
+            write_picture(gb, f);
+            fclose(f);
+            shots_written++;
+            const char *name = strrchr(path, '/');
+#ifdef _WIN32
+            const char *backslash = strrchr(path, '\\');
+            if (backslash && (!name || backslash > name)) name = backslash;
+#endif
+            name = name? name + 1 : path;
+            const char *type_name = (unsigned)type < sizeof(type_names) / sizeof(type_names[0]) && type_names[type] ?
+                                    type_names[type] : "unknown";
+            fprintf(shots_index, "%u\t%u\t%s\t%s\n", v, frames, type_name, name);
+        }
+    }
+    /* D4: a frame has pixels only if rendering was on before it started, so
+       this sets rendering for the next frame. Off again after the range,
+       unless the run's own last picture is close (vblank() turns it on there). */
+    if (v + 1 >= shots_first && v + 1 <= shots_last) {
+        gb->disable_rendering = false;
+    }
+    else if (v + 1 > shots_last && frames < test_length - 1) {
+        gb->disable_rendering = true;
+    }
+}
+
 static void vblank(GB_gameboy_t *gb, GB_vblank_type_t type)
 {
+    if (shots_enabled) {
+        screenshot_vblank(gb, type);
+    }
+
     /* Detect common crashes and stop the test early */
     if (frames < test_length - 1) {
         if (gb->backtrace_size >= 0x200 + (large_stack? 0x80: 0) || (!allow_weird_sp_values && (gb->registers[GB_REGISTER_SP] >= 0xfe00 && gb->registers[GB_REGISTER_SP] < 0xff80))) {
@@ -660,21 +793,7 @@ static void vblank(GB_gameboy_t *gb, GB_vblank_type_t type)
         /* Let the test run for extra four seconds if the screen is off/disabled */
         if (!is_screen_blank || frames >= test_length + 60 * 4) {
             FILE *f = fopen(bmp_filename, "wb");
-            if (use_tga) {
-                tga_header[0xC] = GB_get_screen_width(gb);
-                tga_header[0xD] = GB_get_screen_width(gb) >> 8;
-                tga_header[0xE] = GB_get_screen_height(gb);
-                tga_header[0xF] = GB_get_screen_height(gb) >> 8;
-                fwrite(&tga_header, 1, sizeof(tga_header), f);
-            }
-            else {
-                (*(uint32_t *)&bmp_header[0x2]) = sizeof(bmp_header) + sizeof(bitmap[0]) * GB_get_screen_width(gb) * GB_get_screen_height(gb) + 2;
-                (*(uint32_t *)&bmp_header[0x12]) = GB_get_screen_width(gb);
-                (*(int32_t *)&bmp_header[0x16]) = -GB_get_screen_height(gb);
-                (*(uint32_t *)&bmp_header[0x22]) = sizeof(bitmap[0]) * GB_get_screen_width(gb) * GB_get_screen_height(gb) + 2;
-                fwrite(&bmp_header, 1, sizeof(bmp_header), f);
-            }
-            fwrite(&bitmap, 1, sizeof(bitmap[0]) * GB_get_screen_width(gb) * GB_get_screen_height(gb), f);
+            write_picture(gb, f);
             fclose(f);
             if (!gb->boot_rom_finished) {
                 GB_log(gb, "Boot ROM did not finish.\n");
@@ -856,6 +975,7 @@ int main(int argc, char **argv)
 #endif
                         " [--sym path to .sym] [--watch sym_or_addr[,...]] [--script path] [--trace-out path]"
                         " [--profile sym_or_addr[,...]] [--profile-out path]"
+                        " [--screenshot-frames FIRST-LAST]"
                         " rom ...\n", argv[0]);
         exit(1);
     }
@@ -875,12 +995,13 @@ int main(int argc, char **argv)
        the parent's wait loop ignores exit statuses and still returns 0 —
        automation would pass on an invalid configuration. */
     {
-        bool has_profile = false, has_profile_out = false, has_trace_out = false;
+        bool has_profile = false, has_profile_out = false, has_trace_out = false, has_shots = false;
         unsigned scan_jobs = 1;
         for (unsigned i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--profile") == 0) has_profile = true;
             else if (strcmp(argv[i], "--profile-out") == 0) has_profile_out = true;
             else if (strcmp(argv[i], "--trace-out") == 0) has_trace_out = true;
+            else if (strcmp(argv[i], "--screenshot-frames") == 0) has_shots = true;
             else if (strcmp(argv[i], "--jobs") == 0 && i != argc - 1) scan_jobs = atoi(argv[i + 1]);
         }
         if (has_profile_out && !has_profile) {
@@ -896,6 +1017,12 @@ int main(int argc, char **argv)
            stdout, which forked runs interleave just the same. */
         if (scan_jobs > 1 && has_profile) {
             fprintf(stderr, "--profile is incompatible with --jobs > 1\n");
+            exit(1);
+        }
+        /* docs/tads/tester-frame-screenshots.md D9: a short run's exit status
+           (D8) means something only for one process. */
+        if (scan_jobs > 1 && has_shots) {
+            fprintf(stderr, "--screenshot-frames is incompatible with --jobs > 1\n");
             exit(1);
         }
 #endif
@@ -979,6 +1106,32 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--trace-out") == 0 && i != argc - 1) {
             trace_filename = argv[++i];
             fprintf(stderr, "Trace output: %s\n", trace_filename);
+            continue;
+        }
+
+        if (strcmp(argv[i], "--screenshot-frames") == 0) {
+            /* D2: FIRST-LAST, decimal, FIRST <= LAST, at most SHOTS_MAX pictures */
+            const char *range = i != argc - 1? argv[++i] : "";
+            char *dash = NULL, *end = NULL;
+            unsigned long first = 0, last = 0;
+            bool ok = isdigit((unsigned char)range[0]);
+            if (ok) {
+                first = strtoul(range, &dash, 10);
+                ok = *dash == '-' && isdigit((unsigned char)dash[1]);
+            }
+            if (ok) {
+                last = strtoul(dash + 1, &end, 10);
+                ok = *end == '\0' && first <= last && last - first < SHOTS_MAX && last < UINT32_MAX;
+            }
+            if (!ok) {
+                fprintf(stderr, "--screenshot-frames expects FIRST-LAST: decimal video frames,"
+                                " FIRST <= LAST, at most %u pictures\n", SHOTS_MAX);
+                exit(1);
+            }
+            shots_enabled = true;
+            shots_first = (unsigned)first;
+            shots_last = (unsigned)last;
+            fprintf(stderr, "Pictures of video frames %u-%u\n", shots_first, shots_last);
             continue;
         }
 
@@ -1154,7 +1307,28 @@ int main(int argc, char **argv)
             for (unsigned w = 0; w < n_watches; w++) {
                 fprintf(trace_file, "\t%s", watches[w].label);
             }
+            if (shots_enabled) {
+                fputs("\tvideo_frame", trace_file); /* D7: opt-in, and last */
+            }
             fputc('\n', trace_file);
+        }
+        if (shots_enabled) {
+            /* D3, D6: <rom>.<n>.bmp and <rom>.frames.tsv, beside the ROM */
+            if (path_length >= sizeof(shots_base) - 1) {
+                fprintf(stderr, "--screenshot-frames: ROM path too long\n");
+                exit(1);
+            }
+            replace_extension(filename, path_length, shots_base, "");
+            char index_path[sizeof(shots_base) + 16];
+            snprintf(index_path, sizeof(index_path), "%s.frames.tsv", shots_base);
+            shots_index = fopen(index_path, "w");
+            if (!shots_index) {
+                fprintf(stderr, "Failed to open picture index '%s'\n", index_path);
+                exit(1);
+            }
+            fputs("video_frame\ttester_frame\ttype\tfile\n", shots_index);
+            video_frames = 0;
+            shots_written = 0;
         }
         n_profile_syms = 0;
         if (profile_arg) {
@@ -1186,6 +1360,9 @@ int main(int argc, char **argv)
         /* Run emulation */
         running = true;
         gb.turbo = gb.turbo_dont_skip = gb.disable_rendering = true;
+        if (shots_enabled && shots_first == 0) {
+            gb.disable_rendering = false; /* D4: video frame 0 is drawn before any vblank */
+        }
         frames = 0;
         unsigned cycles = 0;
         while (running) {
@@ -1219,6 +1396,17 @@ int main(int argc, char **argv)
             trace_file = NULL;
         }
 
+        if (shots_index) {
+            fclose(shots_index);
+            shots_index = NULL;
+            /* D8: a run that ended before the range was covered must not pass */
+            unsigned wanted = shots_last - shots_first + 1;
+            if (shots_written < wanted) {
+                fprintf(stderr, "screenshot-frames: wrote %u of %u\n", shots_written, wanted);
+                shots_short = true;
+            }
+        }
+
         profile_finish();
 
         GB_free(&gb);
@@ -1232,5 +1420,5 @@ int main(int argc, char **argv)
     int wait_out;
     while (wait(&wait_out) != -1);
 #endif
-    return 0;
+    return shots_short? 1 : 0;
 }
