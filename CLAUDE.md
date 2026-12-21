@@ -10,11 +10,15 @@ branch model, its builds, how it serves other projects, and its guardrails.
 The process doc wins on any conflict.
 
 **Re-read the process doc when the operator names one of its rules.** A long
-session holds the copy it loaded at its start.
+session holds the copy it loaded at its start. The import is off until it has
+been approved once in a Terminal `claude` session here (done 2026-12-19). A
+session that can't quote the doc's first line, "# Code Review & Merge
+Process", reads `../Agent-Manager/CODE_REVIEW_PROCESS.md` itself before any PR
+work, and tells the operator.
 
 **Start here:** read [`docs/DECISIONS.md`](docs/DECISIONS.md) first, ahead of
-any conversation summary. It's the record of what the operator has decided
-and what is waiting on them.
+any conversation summary: what the operator has decided, and what waits on
+them. Then [`docs/ROADMAP.md`](docs/ROADMAP.md): the work ahead.
 
 ## Branch model (fork shape — differs from standard kwigbo repos)
 
@@ -24,9 +28,14 @@ and what is waiting on them.
 | `develop` | Stable kwigbo branch (effective main) | Internal PRs target this. |
 | `next` | Working branch | PRs go `next` → `develop`; reset from `develop` after each merge. |
 
-Internal PRs: `next → develop`, or `feature/<name> → develop` when a change
-has a plausible upstream story (cut those from `master`, not `develop`, so
-kwigbo-only commits don't leak into an upstream PR).
+Internal PRs go `next → develop` only (D-11). A change with a plausible
+upstream story is cut as `feature/<name>` from `master`, not `develop`, so
+kwigbo-only commits don't leak into its upstream PR (D-0). SameBoy's own
+copy is cherry-picked onto `next` and reaches `develop` in the usual PR: a
+`feature/` branch has no `docs/tests.json`, so it can't pass the test gate.
+**Any fix the review or SameBoy's own use finds in that change goes back onto
+its `feature/` branch too,** so the upstream PR always carries it (operator,
+2026-12-20).
 
 Merge requires the fork-mode env vars — without them `merge-pr.sh` defaults to
 `base=main head=develop` and refuses with a base/head mismatch:
@@ -56,6 +65,7 @@ mentions of it are history.
 | The SDK's harness (`../GB-SDK`) | `kwigbo-gb-sdk` moves to `../GB-SDK`; it's paused until then. Its Swift harness (`Tests/HarnessTests`, `KWIGBO_HARNESS=1`) runs **this checkout's** `build/bin/tester/sameboy_tester`, found through `SAMEBOY_FORK_DIR` or its own sibling path, which is the SDK's to update at its move. `make clean` here removes that binary; re-run `make tester`. Build it as GB-SDK checks its goldens: `make tester CONF=release OBJ=build/obj-tester-release`. `OBJ` is shared between `CONF`s, so a release build into the default `build/obj` can link stale debug objects. The tester's own checks: `Misc/tester/check_screenshot_frames.py` (D-10). |
 | RoS-Map's play app | `make cocoa BIN=build/ros-map/bin OBJ=build/ros-map/obj` from `develop`; RoS-Map opens `build/ros-map/bin/SameBoy.app` (D-8). Rebuild after a merge that touches the port, watch mode or recording, and after any `make clean`. |
 | Review panel and merge scripts | `../Agent-Manager/scripts/`, called from this repo's root. |
+| The full check | `../Agent-Manager/scripts/run-tests.sh` runs `./scripts/check.sh`, as `docs/tests.json` names it: the tester and its checks, the app, and the SPM package for macOS and iOS, all into `build/check/`. About 2.5 minutes cold (2026-12-20) and 9 seconds warm; a cold run after `make clean` or an Xcode update can take longer, so start that one with the Bash tool's background option. Run it at the PR's head before merging, and again after every fix-push. |
 
 Corollary that has already cost one release: **a macOS-host `swift build`
 does not prove iOS-buildability.** SwiftPM's resource auto-scan covers a

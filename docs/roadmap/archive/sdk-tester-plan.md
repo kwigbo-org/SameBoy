@@ -1,4 +1,6 @@
-# SameBoy fork — Roadmap
+# SameBoy roadmap archive: the SDK tester plan (2026)
+
+> **Archived 2026-12-21.** This was the root `ROADMAP.md` until the shared roadmap shape (`docs/ROADMAP.md`, Manager's D-70). None of its unbuilt items is planned: the operator, 2026-12-21, "currently doesn't really need anything". A GB-SDK request that needs one of them comes through `../handoffs/SameBoy/` and starts a new item. Kept as the reasoning behind what was built (`--watch`, `--script`, `--trace-out`, `--profile`) and behind D-2. Its links were written from the repo root, so read them from there.
 
 Fork-specific work tracked here. Upstream sync flows through periodic `Branch sync` merges (see git log); items below should not regress on sync.
 
