@@ -8,13 +8,7 @@ SameBoy is a fork that serves the other projects. It is done when what they rely
 
 ## Now
 
-### R-1: Join the shared test gate
-- **Status:** in progress
-- **Kind:** work
-- **Why:** a merge can't land a change that breaks what another project builds on, untested.
-- **Progress:** `scripts/check.sh` and `docs/tests.json` written; every stage passes (2.5 min cold, 9 s warm). Then Manager adds `kwigbo-org/SameBoy` to `TEST_RECORD_REPOS`.
-- **Links:** `../Agent-Manager/docs/tads/project-tests.md` (Step 4)
-- **Source:** Manager's D-59; SameBoy's review of it, 2026-12-17
+None.
 
 ## Next
 
@@ -33,4 +27,5 @@ None.
 
 ## Archive
 
+- [Process](roadmap/archive/process.md): R-1.
 - [The SDK tester plan](roadmap/archive/sdk-tester-plan.md): the root `ROADMAP.md` until 2026-12-21, with its phases; none of its unbuilt items is planned.
