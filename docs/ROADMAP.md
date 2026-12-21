@@ -1,6 +1,6 @@
 # SameBoy: roadmap
 
-The work ahead, in the shape "Roadmap" in `../Agent-Manager/CODE_REVIEW_PROCESS.md` sets. Decisions are in [`DECISIONS.md`](DECISIONS.md).
+The work ahead, in the shape "Roadmap" in `../Agent-Manager/CODE_REVIEW_PROCESS.md` sets. Decisions are in [`DECISIONS.md`](DECISIONS.md). The old root `ROADMAP.md`, the 2026 SDK tester plan, is kept as history in [`archive/sdk-tester-plan.md`](archive/sdk-tester-plan.md); none of its unbuilt items is planned.
 
 ## Goal
 
@@ -28,4 +28,3 @@ None.
 ## Archive
 
 - [Process](roadmap/archive/process.md): R-1.
-- [The SDK tester plan](roadmap/archive/sdk-tester-plan.md): the root `ROADMAP.md` until 2026-12-21, with its phases; none of its unbuilt items is planned.
