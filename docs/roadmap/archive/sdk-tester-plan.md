@@ -1,10 +1,10 @@
 # SameBoy roadmap archive: the SDK tester plan (2026)
 
-> **Archived 2026-12-21.** This was the root `ROADMAP.md` until the shared roadmap shape (`docs/ROADMAP.md`, Manager's D-70). None of its unbuilt items is planned: the operator, 2026-12-21, "currently doesn't really need anything". A GB-SDK request that needs one of them comes through `../handoffs/SameBoy/` and starts a new item. Kept as the reasoning behind what was built (`--watch`, `--script`, `--trace-out`, `--profile`) and behind D-2. Its links were written from the repo root, so read them from there.
+> **Archived 2026-12-21.** This was the root `ROADMAP.md` until the shared roadmap shape (`docs/ROADMAP.md`, Manager's D-70). None of its unbuilt items is planned: the operator, 2026-12-21, "currently doesn't really need anything". A GB-SDK request that needs one of them comes through `../handoffs/SameBoy/` and starts a new item. Kept as the reasoning behind what was built (`--watch`, `--script`, `--trace-out`, `--profile`) and behind D-2. Its links were rebased on this folder when it moved.
 
 Fork-specific work tracked here. Upstream sync flows through periodic `Branch sync` merges (see git log); items below should not regress on sync.
 
-> **2026-12-02: the SDK harness is Swift now.** kwigbo-gb-sdk ported it from Python to Swift and retired the Python (kwigbo-gb-sdk #578, 2026-10-12). The harness is now `Tests/HarnessTests/Harness.swift`, `HarnessEnv.swift` and `HarnessTools.swift`, run with `KWIGBO_HARNESS=1`. It still drives `sameboy_tester` through its CLI flags, so Phase 1's Tester-flag items are unaffected. References below to `harness.py`, pytest or Python are the pre-port design. Phase 3's mechanism was re-decided on 2026-12-14 (D-2, archived in [docs/decisions/archive/fork-housekeeping.md](docs/decisions/archive/fork-housekeeping.md)): the Python `ctypes` plan is dropped; see Phase 3.
+> **2026-12-02: the SDK harness is Swift now.** kwigbo-gb-sdk ported it from Python to Swift and retired the Python (kwigbo-gb-sdk #578, 2026-10-12). The harness is now `Tests/HarnessTests/Harness.swift`, `HarnessEnv.swift` and `HarnessTools.swift`, run with `KWIGBO_HARNESS=1`. It still drives `sameboy_tester` through its CLI flags, so Phase 1's Tester-flag items are unaffected. References below to `harness.py`, pytest or Python are the pre-port design. Phase 3's mechanism was re-decided on 2026-12-14 (D-2, archived in [docs/decisions/archive/fork-housekeeping.md](../../../docs/decisions/archive/fork-housekeeping.md)): the Python `ctypes` plan is dropped; see Phase 3.
 
 ---
 
@@ -25,13 +25,13 @@ Phase 1 is foundation that every other phase consumes. Phases 2–4 are largely 
 
 ## Phase 1 — Tester CLI extensions
 
-Context: [Tester/main.c](Tester/main.c) carries this fork's `--sym` / `--watch` / `--script` / `--trace-out` extensions (commit 265d676), used by the sibling `kwigbo-gb-sdk` Python harness for headless DMG unit testing. Items 1.1 and 1.2 are reused by Phase 2 (interactive capture) and Phase 4 (differential testing) without modification; 1.3–1.5 are Tester-only.
+Context: [Tester/main.c](../../../Tester/main.c) carries this fork's `--sym` / `--watch` / `--script` / `--trace-out` extensions (commit 265d676), used by the sibling `kwigbo-gb-sdk` Python harness for headless DMG unit testing. Items 1.1 and 1.2 are reused by Phase 2 (interactive capture) and Phase 4 (differential testing) without modification; 1.3–1.5 are Tester-only.
 
 After landing these, **stop extending Tester** for capabilities the public library already covers — that work goes to Phase 3 (libsameboy binding).
 
 ### 1.1 `--watch <name>:width` — typed memory watches
 
-Widths: `u1` / `u2le` / `u2be` / `u4le`. Highest leverage — eliminates the "two adjacent 1-byte watches combined in Python" pattern that dominates current SDK harness usage. ~30 LOC in [Tester/main.c](Tester/main.c), ~10 in `kwigbo-gb-sdk/scripts/tests/harness/harness.py`. No new TSV columns; just wider hex per cell.
+Widths: `u1` / `u2le` / `u2be` / `u4le`. Highest leverage — eliminates the "two adjacent 1-byte watches combined in Python" pattern that dominates current SDK harness usage. ~30 LOC in [Tester/main.c](../../../Tester/main.c), ~10 in `kwigbo-gb-sdk/scripts/tests/harness/harness.py`. No new TSV columns; just wider hex per cell.
 
 ### 1.2 `--dump-range <addr>:<len>@<frame|every>` — binary region dumps
 
@@ -45,13 +45,13 @@ Complements existing `--length`. See "Why `--stop-at` lives in Tester regardless
 
 Adds a `cycles` column to the trace TSV: the T-cycle count for each emulated frame. SameBoy's Core already tracks total cycles internally; the per-frame delta is what surfaces perf regressions.
 
-**Use case**: a golden trace pinning cycles per frame fails when a code-path cost changes — "PR #X added 200 cycles to the player hot path" surfaces before it manifests as visible lag at runtime. Critical for vblank-budget-sensitive paths (see SDK [CLAUDE.md](../GB-SDK/CLAUDE.md) risk-sensitive paths — player hot-path, vblank/LYC/palette pipeline) and for SDK Phase 7 (optimization sweep) regression discipline.
+**Use case**: a golden trace pinning cycles per frame fails when a code-path cost changes — "PR #X added 200 cycles to the player hot path" surfaces before it manifests as visible lag at runtime. Critical for vblank-budget-sensitive paths (see SDK [CLAUDE.md](../../../../GB-SDK/CLAUDE.md) risk-sensitive paths — player hot-path, vblank/LYC/palette pipeline) and for SDK Phase 7 (optimization sweep) regression discipline.
 
 **Implementation**: one new flag, one new column, ~15 LOC. Mechanism in vblank callback: read total cycles, subtract last frame's value, emit.
 
 ### 1.5 `--exit-on <expr>` + structured exit codes
 
-Today the Tester detects stack overflow and deadlock (in its `vblank` callback in [Tester/main.c](Tester/main.c)) but only logs to stderr text — the SDK harness can't distinguish "test passed", "predicate failed", and "ROM crashed" without string-parsing stderr.
+Today the Tester detects stack overflow and deadlock (in its `vblank` callback in [Tester/main.c](../../../Tester/main.c)) but only logs to stderr text — the SDK harness can't distinguish "test passed", "predicate failed", and "ROM crashed" without string-parsing stderr.
 
 **Proposal**: distinct exit codes — `0` normal, `10` stack overflow, `11` deadlock, `12` max-frames-without-stop-at, `13` `--exit-on` triggered. Optional `--exit-on <expr>` evaluates a debugger expression each frame (via existing `GB_debugger_evaluate`) and exits 13 when true. Pushes simple invariant checks below the harness boundary.
 
@@ -71,10 +71,10 @@ The trace + input log compose into deterministic replay: capture an interactive 
 
 Public Core hooks already cover this:
 
-- `GB_set_vblank_callback` (in [Core/gb.h](Core/gb.h)) — fires once per frame; the frontend's callback writes a TSV row when recording is active.
+- `GB_set_vblank_callback` (in [Core/gb.h](../../../Core/gb.h)) — fires once per frame; the frontend's callback writes a TSV row when recording is active.
 - `GB_set_key_state` is already routed through the frontend's input dispatch — log every call (with the current frame number) when recording is active.
 
-Frontend changes: a `recording` flag toggled by hotkey, an output file pair opened on start, the watches/dump-regions list reused from Phase 1.1 / 1.2. Model the hotkey on the existing `pending_screenshot` pattern in [SDL/main.c](SDL/main.c) — `pending_record` flag flipped on F-key, acted on in the frame loop.
+Frontend changes: a `recording` flag toggled by hotkey, an output file pair opened on start, the watches/dump-regions list reused from Phase 1.1 / 1.2. Model the hotkey on the existing `pending_screenshot` pattern in [SDL/main.c](../../../SDL/main.c) — `pending_record` flag flipped on F-key, acted on in the frame loop.
 
 ### Output format
 
@@ -106,20 +106,20 @@ Same mechanism captures any of these; the user picks the watch list per bug clas
 
 ## Phase 3 — the core in-process (gated, additive)
 
-Decided 2026-12-14 (D-2, archived in [docs/decisions/archive/fork-housekeeping.md](docs/decisions/archive/fork-housekeeping.md)): if the SDK's Swift harness ever needs the core in-process, it links this fork's `SameBoyCore` SPM package ([Package.swift](Package.swift), [SPM/TAD.md](SPM/TAD.md)). Not a Python `ctypes` binding, which predates the harness's move to Swift, and not `libsameboy.dylib`, which exports no symbols on macOS (D-7). Until then the harness keeps driving `sameboy_tester`. **Additive, not replacement** — [Tester/main.c](Tester/main.c) remains the shell-friendly entry for CI smoke and standalone use. The details are settled with GB-SDK when it's onboarded.
+Decided 2026-12-14 (D-2, archived in [docs/decisions/archive/fork-housekeeping.md](../../../docs/decisions/archive/fork-housekeeping.md)): if the SDK's Swift harness ever needs the core in-process, it links this fork's `SameBoyCore` SPM package ([Package.swift](../../../Package.swift), [SPM/TAD.md](../../../SPM/TAD.md)). Not a Python `ctypes` binding, which predates the harness's move to Swift, and not `libsameboy.dylib`, which exports no symbols on macOS (D-7). Until then the harness keeps driving `sameboy_tester`. **Additive, not replacement** — [Tester/main.c](../../../Tester/main.c) remains the shell-friendly entry for CI smoke and standalone use. The details are settled with GB-SDK when it's onboarded.
 
-The public API audit of 2026-05-17 in [LIBSAMEBOY.md](LIBSAMEBOY.md) still lists the calls below; its `lib`-target build steps and `ctypes` rationale are the dropped plan.
+The public API audit of 2026-05-17 in [LIBSAMEBOY.md](../../../LIBSAMEBOY.md) still lists the calls below; its `lib`-target build steps and `ctypes` rationale are the dropped plan.
 
 ### Capabilities only this phase unlocks
 
-- **CPU register watches** — via `GB_get_registers` (returns a union with 16-bit pairs `af/bc/de/hl/sp/pc` and 8-bit halves `a/f/b/c/d/e/h/l`). Verified reachable; see [LIBSAMEBOY.md](LIBSAMEBOY.md).
+- **CPU register watches** — via `GB_get_registers` (returns a union with 16-bit pairs `af/bc/de/hl/sp/pc` and 8-bit halves `a/f/b/c/d/e/h/l`). Verified reachable; see [LIBSAMEBOY.md](../../../LIBSAMEBOY.md).
 - **Per-frame screen hash** — hash bytes from `GB_get_pixels_output`. Cheap golden screenshot testing without storing BMPs.
 - **Region pointer access** (OAM / VRAM / HRAM / WRAM / palette regs) — via `GB_get_direct_access`. **Bonus capability** discovered in the substrate audit and not in the original roadmap; replaces Phase 1.2 `--dump-range` for libsameboy consumers (CLI consumers still need 1.2).
 - **Sub-frame / instruction-level stepping** — via `GB_set_execution_callback`; heavy if used continuously.
 
 ### Migration trigger
 
-When CPU register watches or screen hashes are actively wanted within 2–3 PRs. Most likely triggers are Phase 3 collision-query or Phase 4 FSM restructure work on the SDK side — see [`../GB-SDK/docs/internals/ROADMAP.md`](../GB-SDK/docs/internals/ROADMAP.md).
+When CPU register watches or screen hashes are actively wanted within 2–3 PRs. Most likely triggers are Phase 3 collision-query or Phase 4 FSM restructure work on the SDK side — see [`../GB-SDK/docs/internals/ROADMAP.md`](../../../../GB-SDK/docs/internals/ROADMAP.md).
 
 ### Costs identified at decision time (do not lose these on revisit)
 
@@ -129,13 +129,13 @@ When CPU register watches or screen hashes are actively wanted within 2–3 PRs.
 
 ### Why `--stop-at` lives in Tester regardless
 
-Verified 2026-05-17 against [Core/debugger.h](Core/debugger.h): the public lib surface does **not** expose `GB_set_breakpoint`. What's available:
+Verified 2026-05-17 against [Core/debugger.h](../../../Core/debugger.h): the public lib surface does **not** expose `GB_set_breakpoint`. What's available:
 
 - `GB_debugger_break(gb)` — immediate halt, not symbol-conditional
 - `GB_debugger_execute_command(gb, "breakpoint Label")` — REPL-string interface, fragile from a harness
 - `GB_debugger_evaluate(gb, expr, ...)` — runtime expression eval
 
-Through the `SameBoyCore` SPM package (the D-2 route) none of these exist: it's built with `GB_DISABLE_DEBUGGER` ([Package.swift](Package.swift), [Core/include/SameBoyCore.h](Core/include/SameBoyCore.h)). The calls in "Capabilities" above are outside that block in [Core/gb.h](Core/gb.h) and stay available. Through a full `libsameboy` build, "stop at symbol" from the harness would mean either a PC-peek loop after each frame, or shoving REPL strings through `execute_command`. Symbol-conditional halt belongs in Tester (Phase 1.3) regardless.
+Through the `SameBoyCore` SPM package (the D-2 route) none of these exist: it's built with `GB_DISABLE_DEBUGGER` ([Package.swift](../../../Package.swift), [Core/include/SameBoyCore.h](../../../Core/include/SameBoyCore.h)). The calls in "Capabilities" above are outside that block in [Core/gb.h](../../../Core/gb.h) and stay available. Through a full `libsameboy` build, "stop at symbol" from the harness would mean either a PC-peek loop after each frame, or shoving REPL strings through `execute_command`. Symbol-conditional halt belongs in Tester (Phase 1.3) regardless.
 
 ---
 
@@ -186,7 +186,7 @@ Once Phase 1.4 lands, golden traces can pin a max-cycles-per-frame assertion as 
 
 ## Out of scope
 
-For [Tester/main.c](Tester/main.c) CLI surface specifically:
+For [Tester/main.c](../../../Tester/main.c) CLI surface specifically:
 
 - **CPU register watches** — Phase 3 trigger, not a CLI flag.
 - **Per-frame screen hashes** — Phase 3 trigger, not a CLI flag.
@@ -196,7 +196,7 @@ For the roadmap as a whole:
 
 - **Audio capture (APU sample stream)** — unrelated workflow.
 - **Per-frame screenshot/video capture** — covered by external tooling.
-- **Per-frame full-state snapshotting** — that's what the rewind buffer ([Core/rewind.c](Core/rewind.c)) is for. If a bug needs full-state inspection, snapshot via the existing save state mechanism instead.
+- **Per-frame full-state snapshotting** — that's what the rewind buffer ([Core/rewind.c](../../../Core/rewind.c)) is for. If a bug needs full-state inspection, snapshot via the existing save state mechanism instead.
 
 ---
 

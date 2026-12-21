@@ -19,8 +19,14 @@
 #   spm-ios        xcodebuild for an iOS destination              (GB-Suite; a macOS
 #                  build alone doesn't prove iOS, see CLAUDE.md)
 #
+# The tester is a release build, as GB-SDK checks its goldens on one; the app
+# is the Makefile's default (debug) build, as RoS-Map's app is (D-8). Each
+# has its own OBJ folder, since OBJ is shared between CONFs.
+#
 # Exit: 0 every stage passed, 1 one failed, 3 couldn't run (a tool missing),
-# which docs/tests.json names as couldnt_run_exit.
+# which docs/tests.json names as couldnt_run_exit. Every tool is required up
+# front: a check that skipped a stage for a missing tool would pass without
+# testing what another project relies on.
 
 set -uo pipefail
 
@@ -60,6 +66,10 @@ run() {
 }
 
 tester_checks() {
+    if [ ! -x "$OUT/bin/tester/sameboy_tester" ]; then
+        echo "no tester at $OUT/bin/tester/sameboy_tester" >&2
+        return 1
+    fi
     # The check script wants an empty folder of its own each run
     rm -rf "$OUT/tester-checks" || return 1
     python3 -I Misc/tester/check_screenshot_frames.py \
@@ -67,12 +77,14 @@ tester_checks() {
 }
 
 run tester        make tester CONF=release BIN="$OUT/bin" OBJ="$OUT/obj-tester-release" -j8 -s
-if [ -x "$OUT/bin/tester/sameboy_tester" ] && [[ "$FAILED" != *tester* ]]; then
-    run tester-checks tester_checks
-else
+if [[ " $FAILED " == *" tester "* ]]; then
+    # The build failed, so there's nothing new to check; the run fails anyway
     echo "==> tester-checks"
     echo "    tester-checks: skipped"
     echo
+else
+    # A build that "passed" but left no tester must fail here, not skip
+    run tester-checks tester_checks
 fi
 run app           make cocoa BIN="$OUT/bin" OBJ="$OUT/obj-cocoa" -j8 -s
 run spm-macos     swift build --scratch-path "$OUT/spm"
