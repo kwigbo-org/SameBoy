@@ -10,6 +10,13 @@ None.
 
 ## Resolved
 
+### D-10: Build GB-SDK's two tester features (per-frame pictures, a `poke` script verb)?
+- **Status:** resolved; being built (TAD first)
+- **Recommendation:** Yes, both, through a TAD at `docs/tads/tester-frame-screenshots.md` with GB-SDK as consumer, then the code as its steps in the same PR. They are a new interface another project builds on, so they need a TAD (`Tester/TAD.md` is the shipped profiling TAD, so it's frozen). The TAD's main choice: the tester's "frame" is a 139,810-tick slice, not a video frame (`Tester/main.c:1198`, 140,448 ticks a real frame). So pictures numbered by the tester's counter, as GB-SDK asks, would skip a picture about once every 220 frames, which looks like the flicker GB-SDK is testing for. My proposal: number the pictures by real video frame, and add that number to the trace beside the tester's frame, so a test can line them up. The rest is simple: rendering on through the requested range (today it's on only for the last frame), a white picture marked in the trace for an LCD-off frame, and `poke ADDR VALUE` applied where `press` is. GB-SDK's other Step 1 work isn't waiting on this.
+- **GB-SDK agrees** (2026-12-19) to numbering by video frame, and asks that a script event's trace row show the video frame it applied in. The new trace column covers that: the trace writes a row per tester frame, and script events apply at that frame's end. GB-SDK doesn't need a tag, and will review the TAD as consumer.
+- **Resolution:** Yes, both, as recommended (operator, 2026-12-19).
+- **Source:** GB-SDK's notes, `../handoffs/SameBoy/2026-12-19-from-GB-SDK-per-frame-screenshots.md` (its D-6) and `../handoffs/SameBoy/done/2026-12-19-from-GB-SDK-video-frame-numbering-yes.md`, 2026-12-19
+
 ### D-8: Who builds `SameBoy.app` for RoS-Map's play sessions, from which branch, and where?
 - **Status:** resolved; a standing arrangement
 - **Recommendation:** SameBoy builds it, from `develop`, into a folder of its own, and RoS-Map only opens it. Why `develop` and not `next` (RoS-Map asked for `next`): `next` carries work not yet reviewed, and the port, watch mode and recording (#14, #21, #22) are all on `develop`. Why a folder of its own: SameBoy's own `make cocoa` runs write `build/bin/SameBoy.app`, and they mustn't change the app RoS-Map is playing with. The alternative, RoS-Map building into its own `build/`, would build whatever is in this working tree, unreviewed edits included.
