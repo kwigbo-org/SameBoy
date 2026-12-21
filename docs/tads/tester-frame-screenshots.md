@@ -1,6 +1,6 @@
 # TAD — per-frame pictures and a `poke` script verb for `sameboy_tester`
 
-**Status:** Steps 0–2 done in PR #32 (2026-12-19); Step 3 is GB-SDK's. Gates: the panel at the PR's head, and GB-SDK's Step 3 verdict.
+**Status:** shipped (#32, `develop` at `16dcfc2`, 2026-12-21); frozen. Steps 0–3 done.
 **Requested by:** GB-SDK (its D-6), 2026-12-19, through `../handoffs/SameBoy/`, for its album section art tests (`docs/tads/ALBUM_SECTION_ART_TAD.md` in GB-SDK, Step 1). SameBoy's D-10.
 **Extends:** the tester's fork extensions (`--watch`, `--script`, `--trace-out`, and `--profile` from [`../../Tester/TAD.md`](../../Tester/TAD.md), which has shipped and is frozen). So this is a new TAD.
 **Implementation host:** the operator's Mac (`make tester`).
@@ -62,7 +62,7 @@ A script line: `120 poke 0xFF05 0xC0`.
 
 ## Client review status
 
-- [x] GB-SDK: STATUS:CLEAN at `7470c21` (review on #32, 2026-12-19). It confirmed its harness line (D7), the names and index (D3, D6), D8, D9 and D12, and that `poke` is still useful without an exact scanline (D10). Its one nit, that a picture is composed line by line, is in D4. Step 3 is still its own.
+- [x] GB-SDK: STATUS:CLEAN at `7470c21` (review on #32, 2026-12-19). It confirmed its harness line (D7), the names and index (D3, D6), D8, D9 and D12, and that `poke` is still useful without an exact scanline (D10). Its one nit, that a picture is composed line by line, is in D4. Step 3: STATUS:CLEAN at `0fe3a0d` (review on #32, 2026-12-20).
 - [x] SameBoy: drafted this TAD from GB-SDK's request.
 
 ## Downstream commitments
@@ -98,3 +98,6 @@ A script line: `120 poke 0xFF05 0xC0`.
 - 2026-12-19: full panel round 1 on the code, at `0fd0195`: CLEAN, 3 of 4. Codex's dissent:
   - **Medium, fixed:** a picture or index write that failed was still counted, so a full disk could pass. `write_picture()` now reports `ferror`; a picture counts only if its write and close succeeded, and a failed index marks the run short (D8). New check 4: a folder in picture 150's place gives exit 1 and `wrote 20 of 21`. 23 checks pass, on the debug and the release build.
   - **Low, kept:** `poke` ignores words after its value, as `press` and `release` always have.
+- 2026-12-19: full panel round 2 at `0fe3a0d`: CLEAN, 4 of 4.
+- 2026-12-20: Step 3, GB-SDK on the release build of `0fe3a0d`: its full check with goldens unchanged (suites and goldens VALID), and a smoke test on a real ROM covering the pictures, the index, the trace column and `poke`. STATUS:CLEAN. Its own per-frame screenshot tests come with its album section art engine.
+- 2026-12-21: merged on GB-SDK's clean, under the operator's standing yes: `develop` at `16dcfc2`. The TAD is now frozen.

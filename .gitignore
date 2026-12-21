@@ -1,6 +1,8 @@
 build
 .build
 .swiftpm
+# Finder's folder settings: an untracked one keeps the test record from ever recording a pass
+.DS_Store
 # Shared settings are a link to ../../Agent-Manager/settings/project.json; local approvals stay local
 .claude/settings.json
 .claude/settings.local.json

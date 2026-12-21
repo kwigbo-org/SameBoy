@@ -1,0 +1,1 @@
+{ "format": 1, "command": ["./scripts/check.sh"], "base": "develop", "couldnt_run_exit": 3 }

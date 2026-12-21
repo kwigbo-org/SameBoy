@@ -1,13 +1,13 @@
 # libsameboy — substrate notes
 
-Snapshot of this fork's `libsameboy.{so,a,o,dylib,dll}` build target — what it exposes, what its prereqs are, and how the `kwigbo-gb-sdk` test harness will consume it once the Phase 3 migration trigger fires (see [ROADMAP.md](ROADMAP.md)).
+Snapshot of this fork's `libsameboy.{so,a,o,dylib,dll}` build target — what it exposes, what its prereqs are, and how the `kwigbo-gb-sdk` test harness will consume it once the Phase 3 migration trigger fires (see the archived [tester plan](docs/roadmap/archive/sdk-tester-plan.md)).
 
 **Last verified**: 2026-05-17 against `develop` @ `2801179`.
 
 > **Stale as of 2026-12-02.**
 >
 > - **Not refreshed since two upstream syncs:** `8355996` (`213a12c`) and `2764e24` (`ea667ad`, core 1.0.5). Per D-2 it's refreshed only if a project takes the `libsameboy` route; until then the "refresh after every Branch sync" rule below is suspended.
-> - **The consumer it describes is gone:** the SDK harness is Swift now (kwigbo-gb-sdk #578), and the `ctypes` plan is dropped (D-2, 2026-12-14). If the harness ever needs the core in-process, it links the `SameBoyCore` SPM package instead. See Phase 3 in [ROADMAP.md](ROADMAP.md).
+> - **The consumer it describes is gone:** the SDK harness is Swift now (kwigbo-gb-sdk #578), and the `ctypes` plan is dropped (D-2, 2026-12-14). If the harness ever needs the core in-process, it links the `SameBoyCore` SPM package instead. See Phase 3 in the archived [tester plan](docs/roadmap/archive/sdk-tester-plan.md).
 > - **Prereqs were verified on Linux,** which was decommissioned on 2026-10-04.
 >   On 2026-12-13, `make lib` built on the Mac (`develop` at `6f5e957`).
 >   `libsameboy.a` exports the core API. `libsameboy.dylib` exports
@@ -123,7 +123,7 @@ Exported symbol count in `libsameboy.so`: **182**. Verified via `nm -D --defined
 - `GB_debugger_load_symbol_file(gb, path)` / `GB_debugger_clear_symbols(gb)`
 - `GB_debugger_is_stopped(gb)` / `GB_debugger_set_disabled(gb, disabled)`
 
-**No `GB_set_breakpoint`.** This is why ROADMAP.md keeps `--stop-at` in Tester regardless of libsameboy migration — from Python, "stop at symbol" would have to be a PC-peek loop after each frame or a REPL-string injection via `GB_debugger_execute_command`. Both fragile.
+**No `GB_set_breakpoint`.** This is why the tester plan (docs/roadmap/archive/sdk-tester-plan.md) keeps `--stop-at` in Tester regardless of libsameboy migration — from Python, "stop at symbol" would have to be a PC-peek loop after each frame or a REPL-string injection via `GB_debugger_execute_command`. Both fragile.
 
 ### Misc
 

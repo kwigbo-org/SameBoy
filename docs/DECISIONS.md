@@ -8,14 +8,7 @@ Read this first. Protocol: "Decisions" in
 
 None.
 
-## Resolved
-
-### D-10: Build GB-SDK's two tester features (per-frame pictures, a `poke` script verb)?
-- **Status:** resolved; being built (TAD first)
-- **Recommendation:** Yes, both, through a TAD at `docs/tads/tester-frame-screenshots.md` with GB-SDK as consumer, then the code as its steps in the same PR. They are a new interface another project builds on, so they need a TAD (`Tester/TAD.md` is the shipped profiling TAD, so it's frozen). The TAD's main choice: the tester's "frame" is a 139,810-tick slice, not a video frame (`Tester/main.c:1198`, 140,448 ticks a real frame). So pictures numbered by the tester's counter, as GB-SDK asks, would skip a picture about once every 220 frames, which looks like the flicker GB-SDK is testing for. My proposal: number the pictures by real video frame, and add that number to the trace beside the tester's frame, so a test can line them up. The rest is simple: rendering on through the requested range (today it's on only for the last frame), a white picture marked in the trace for an LCD-off frame, and `poke ADDR VALUE` applied where `press` is. GB-SDK's other Step 1 work isn't waiting on this.
-- **GB-SDK agrees** (2026-12-19) to numbering by video frame, and asks that a script event's trace row show the video frame it applied in. The new trace column covers that: the trace writes a row per tester frame, and script events apply at that frame's end. GB-SDK doesn't need a tag, and will review the TAD as consumer.
-- **Resolution:** Yes, both, as recommended (operator, 2026-12-19).
-- **Source:** GB-SDK's notes, `../handoffs/SameBoy/2026-12-19-from-GB-SDK-per-frame-screenshots.md` (its D-6) and `../handoffs/SameBoy/done/2026-12-19-from-GB-SDK-video-frame-numbering-yes.md`, 2026-12-19
+## Resolved: standing principles
 
 ### D-8: Who builds `SameBoy.app` for RoS-Map's play sessions, from which branch, and where?
 - **Status:** resolved; a standing arrangement
@@ -26,6 +19,14 @@ None.
   - **Path:** `../SameBoy/build/ros-map/bin/SameBoy.app`, from RoS-Map's root.
   - **Current build:** `develop` at `c92167d`, 2026-12-17, with D-9's memory fix; ad-hoc signed. GB-AI-Player runs it too. (First built at `a8b6719`, 2026-12-13, with no errors or warnings.) The app's code is in `Contents/Library/QuickLook/SameBoy.qlgenerator/Contents/MacOS/SameBoy.dylib`, which the small `Contents/MacOS/SameBoy` re-exports (upstream's layout), and the `GBRemoteControlPort` default is in it. The same code, built into the scratchpad, passed the four `Misc/remote_control/` checks (D-9).
 - **Source:** RoS-Map's request (its D-4), relayed 2026-12-13
+
+### D-11: Once tests gate SameBoy's merges, how does a `feature/` branch cut from `master` reach `develop`?
+- **Status:** resolved; a standing rule, in CLAUDE.md's "Internal PRs" lines
+- **Recommendation:** Through `next`, never straight from `feature/` to `develop`. Once SameBoy joins the test record (Manager's tests plan, Step 4), `run-tests.sh` runs only a command committed in `docs/tests.json`. A branch cut from `master`, which upstream fixes are, has neither that file nor `scripts/check.sh`, so it can never pass the gate. The upstream PR stays on the `feature/` branch, against `LIJI32/SameBoy`, as D-0 has it. SameBoy's own copy of the fix is cherry-picked onto `next` and goes through the usual `next` → `develop` PR. CLAUDE.md's "Internal PRs" line changes to say so. None is open today: #13, #15 and #17 target `master` and are on hold (D-4).
+- **Resolution:** Yes, through `next` (operator, 2026-12-20). And a standing rule with it: **any fix the `next` PR's review or SameBoy's own use finds in an upstream change goes back onto its `feature/` branch too,** so the upstream PR always carries it. The operator: "We always want upstream fixes to be fixed if we find issues in our own usage."
+- **Source:** SameBoy's review of Manager's tests plan, 2026-12-17; the switch, 2026-12-20
+
+## Resolved
 
 ### D-4: Submit the three upstream fixes to LIJI32/SameBoy?
 - **Status:** resolved
@@ -55,3 +56,4 @@ None.
 
 - [Fork housekeeping](decisions/archive/fork-housekeeping.md): D-0, D-1, D-2, D-3, D-6.
 - [The remote-control port](decisions/archive/remote-control.md): D-9.
+- [The tester](decisions/archive/tester.md): D-10.
