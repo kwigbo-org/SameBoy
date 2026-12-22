@@ -37,7 +37,7 @@ None.
 ### D-5: Cut a new `-spm` tag?
 - **Status:** resolved
 - **Recommendation:** Not yet. GB-Editor-iOS pins `v0.1.1-spm` (core 1.0.3), while `develop` is core 1.0.5. A new tag only helps once that project wants 1.0.5, and it's paused. When it asks, tag from `develop` after an iOS-destination build.
-- **Resolution:** No tag now: GB-Editor-iOS doesn't need to update at this time (operator, 2026-12-13). Revisit when it asks for core 1.0.5.
+- **Resolution:** No tag now: GB-Editor-iOS doesn't need to update at this time (operator, 2026-12-13). Revisit when it asks for core 1.0.5. (GB-Editor-iOS has since been renamed GB-Suite, Manager's D-32.)
 - **Source:** upstream sync to 1.0.5, 2026-12-01
 
 ### D-7: Fix `libsameboy.dylib` exporting nothing on macOS?
